@@ -27,6 +27,8 @@ internal sealed class CurtainSession
     private readonly StoredSecret _secret;
     private readonly bool _testMode;
     private readonly CurtainController _controller;
+    private readonly IAwayJournal _journal;
+    private readonly string? _reason;
     private readonly List<CurtainWindow> _windows = new();
     private readonly DispatcherTimer _sampler;
     private IReadOnlyList<MonitorInfo> _layout = Array.Empty<MonitorInfo>();
@@ -36,12 +38,15 @@ internal sealed class CurtainSession
     private bool _dialogOpen;
     private bool _shutDown;
 
-    public CurtainSession(Application app, StoredSecret secret, ILockAction lockAction, bool testMode)
+    public CurtainSession(Application app, StoredSecret secret, ILockAction lockAction, bool testMode,
+        IAwayJournal? journal = null, string? reason = null)
     {
         _app = app;
         _secret = secret;
         _testMode = testMode;
-        _controller = new CurtainController(lockAction, OnControllerExit, DateTime.UtcNow);
+        _journal = journal ?? NullAwayJournal.Instance;
+        _reason = reason;
+        _controller = new CurtainController(lockAction, OnControllerExit, DateTime.UtcNow, _journal);
         _sampler = new DispatcherTimer(DispatcherPriority.Normal, app.Dispatcher) { Interval = SampleInterval };
         _sampler.Tick += OnSample;
 
@@ -53,6 +58,7 @@ internal sealed class CurtainSession
 
     public void Start()
     {
+        _journal.Write(AwayKinds.Covered, _reason);
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -138,13 +144,14 @@ internal sealed class CurtainSession
         var now = DateTime.UtcNow;
         bool ours = Native.ForegroundIsCurrentProcess();
         if (!ours && _controller.InGrace(now)) ActivatePrimary();   // still coming up: keep trying
-        _controller.ForegroundSample(ours, now);
+        _controller.ForegroundSample(ours, now, Native.ForegroundProcessName);
     }
 
     private async void OnAccessRequested(CurtainWindow owner)
     {
         if (_dialogOpen || _controller.State == CurtainState.Exited) return;
         _dialogOpen = true;
+        _controller.AccessOpened();
         try
         {
             // Grid mode: a new grid for every attempt, so an answer seen once is useless later.
@@ -220,11 +227,13 @@ internal sealed class CurtainSession
         switch (e.Mode)
         {
             case PowerModes.Suspend:
+                _journal.Write(AwayKinds.Slept);
                 // Nothing is decided while the machine goes to sleep. If Windows asks for a
                 // password on wake it locks now, and SessionLock closes the curtain.
                 _controller.ExtendGrace(DateTime.UtcNow, CurtainController.SuspendGrace);
                 break;
             case PowerModes.Resume:
+                _journal.Write(AwayKinds.Woke);
                 // No password on wake: the curtain is still up. Monitors reconnect and focus
                 // bounces around for a moment, so take it back instead of locking for nothing.
                 _app.Dispatcher.BeginInvoke(() => RefreshLayout(CurtainController.ResumeGrace));

@@ -133,6 +133,30 @@ public sealed class TrayE2ETests
         Assert.True(SpinWait.SpinUntil(() => reader.LockReasons().Any(r => r.StartsWith("tray: curtain exited abnormally")), Short),
             "the test tray should write the lock it would have made");
         Assert.False(tray.Process.HasExited);
+
+        // The away report: the tray records the kill (the curtain can't), and a test tray shows the
+        // report straight away because Windows never really locked.
+        Assert.True(tray.WaitForLog("away report: While you were away", Short), tray.Log);
+        Assert.Contains("the curtain was closed from outside", tray.Log);
+        // (Still "idle", so the tray may already have started the next curtain: look at the first one only.)
+        var first = data.JournalEvents();
+        var firstCurtain = first.Where(e => e.Session == first[0].Session).ToList();
+        Assert.Equal(new[] { AwayKinds.Covered, AwayKinds.Killed }, firstCurtain.Select(e => e.Kind));
+        Assert.Equal(CommandLineOptions.ReasonIdle, firstCurtain[0].Detail);
+    }
+
+    [E2EFact]
+    public void AwayReport_CurtainEventsCarryTheSessionTheTrayGaveIt()
+    {
+        using var data = new TestDataDir(Password);
+        SaveSettings(data, EnableAutoCover);
+        using var tray = TrayProcess.Start(data, Hooks("idle"));
+        Assert.True(tray.WaitForLog("curtain starting (TEST mode, reason idle", Short), tray.Log);
+
+        string launched = tray.Log.Split('\n').Last(l => l.Contains("[tray] curtain launched"));
+        string session = launched[(launched.IndexOf("session ") + 8)..].Split(',', ')')[0];
+        Assert.True(SpinWait.SpinUntil(() => data.JournalKinds().Contains(AwayKinds.Covered), Short));
+        Assert.Equal(session, data.JournalEvents()[0].Session);
     }
 }
 

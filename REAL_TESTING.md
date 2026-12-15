@@ -3,6 +3,28 @@
 Manual rounds with the real exe and real Windows locks, newest first. Keep your Windows password
 or PIN handy. Report only what happened ("ok", "locked", "message said …"), never a password or code.
 
+# v1.3.0 — away report (to do)
+
+Install the v1.3.0 build. **No Test mode.** Claude checks `%LOCALAPPDATA%\AttractorLock\away.jsonl`
+after each step (it holds only what happened, never what you typed).
+
+| # | Do this | Expected | Result |
+|---|---|---|---|
+| R1 | Cover the screen, click **Access**, type a **wrong** code. Unlock Windows with your PIN. | After you sign in, a notification says someone entered a wrong code at that time, so Windows locked. Clicking it opens the timeline. | |
+| R2 | Cover the screen, come back and unlock with the correct code. | No report. | |
+| R3 | Cover the screen and press **Alt+F4**. Unlock Windows. | Report says someone tried to close the curtain. | |
+| R4 | Cover the screen, then let a Teams (or other) popup take the screen. Unlock Windows. | Report names the app, for example Teams.exe. | |
+| R5 | Cover the screen and let the PC sleep (sign-in required on wake). Wake it and sign in. | Nothing alarming: no report, or only sleep and wake in the timeline. | |
+| R6 | Cover, click **Access**, **Cancel**, then the correct code. | Report says someone clicked Access and cancelled. | |
+| R7 | Tray menu → **Away report…**. Use **Older** and **Newer**, then **Clear history**. | Earlier curtains are listed newest first; Clear empties the list. | |
+| R8 | **Settings… → Away report → Every time**, Save. Cover and unlock with the correct code. | A "Nothing happened while you were away" report. | |
+
+## Summary (v1.3.0)
+
+Not run yet.
+
+---
+
 # v1.2.0 — choosable hotkey and auto-cover (to do)
 
 Install the v1.2.0 build over the current one. **No Test mode**, except where a step says so.

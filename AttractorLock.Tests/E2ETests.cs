@@ -157,6 +157,8 @@ public sealed class E2ETests : IDisposable
         SubmitPassword(p, Password);
         AssertExitsCleanly(p);
         Assert.Empty(p.LockLogReasons());
+        Assert.Equal(new[] { AwayKinds.Covered, AwayKinds.AccessOpened, AwayKinds.AccessCancelled, AwayKinds.AccessOpened, AwayKinds.UnlockedWithSecret },
+            data.JournalKinds());
     }
 
     [E2EFact]
@@ -247,6 +249,10 @@ public sealed class E2ETests : IDisposable
 
         AssertExitsCleanly(p);   // simulated lock -> simulated SessionLock -> exit
         Assert.Equal(new[] { "wrong password" }, p.LockLogReasons());
+        Assert.Equal(new[] { AwayKinds.Covered, AwayKinds.AccessOpened, AwayKinds.WrongCode, AwayKinds.WindowsLocked }, data.JournalKinds());
+        Assert.Equal(AwayKinds.Locked, data.JournalEvents()[2].Detail);
+        // Nothing typed is ever recorded.
+        Assert.DoesNotContain("not the password", File.ReadAllText(data.JournalPath));
     }
 
     [E2EFact]
@@ -271,6 +277,8 @@ public sealed class E2ETests : IDisposable
 
         AssertExitsCleanly(p);
         Assert.Equal("close attempted", p.LockLogReasons().First());
+        Assert.Contains(AwayKinds.CloseAttempt, data.JournalKinds());
+        Assert.Equal(AwayKinds.WindowsLocked, data.JournalKinds()[^1]);
     }
 
     [E2EFact]
@@ -285,6 +293,8 @@ public sealed class E2ETests : IDisposable
 
             AssertExitsCleanly(p);
             Assert.Equal("focus lost", p.LockLogReasons().First());
+            var lost = data.JournalEvents().First(e => e.Kind == AwayKinds.FocusLost);
+            Assert.Equal("notepad.exe", lost.App, StringComparer.OrdinalIgnoreCase);
         }
         finally
         {
@@ -307,6 +317,8 @@ public sealed class E2ETests : IDisposable
 
             AssertExitsCleanly(p);
             Assert.Equal("focus lost", p.LockLogReasons().First());
+            var lost = data.JournalEvents().First(e => e.Kind == AwayKinds.FocusLost);
+            Assert.Equal("notepad.exe", lost.App, StringComparer.OrdinalIgnoreCase);
         }
         finally
         {

@@ -26,6 +26,13 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _autoWarn = new() { Text = "Warn 15 seconds before", AutoSize = true };
     private readonly CheckBox _autoSkipBusy = new() { Text = "Not while a video, call or presentation is on screen", AutoSize = true };
     private readonly Label _autoNote = new() { AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText };
+    private readonly RadioButton _awayWhenSomething = new() { Text = "Only when something happened", AutoSize = true };
+    private readonly RadioButton _awayAlways = new() { Text = "Every time", AutoSize = true };
+    private readonly NumericUpDown _awayKeepDays = new()
+    {
+        Minimum = AwayReportSettings.MinKeepDays, Maximum = AwayReportSettings.MaxKeepDays, Width = 60
+    };
+    private readonly Label _awayStatus = new() { AutoSize = true, ForeColor = SystemColors.GrayText };
     private Hotkey _hotkey;
     private bool _capturing;
 
@@ -35,7 +42,7 @@ internal sealed class SettingsForm : Form
     /// <param name="tryApplyHotkey">Registers a hotkey right away. Returns null on success, otherwise why not.</param>
     /// <param name="suspendHotkey">Called while the capture box has focus, so pressing the current hotkey there doesn't cover the screen.</param>
     public SettingsForm(AppSettings settings, Hotkey current, bool currentRegistered, int? windowsLockSeconds, bool remoteSession,
-        Func<Hotkey, string?> tryApplyHotkey, Action suspendHotkey, Action resumeHotkey)
+        Func<Hotkey, string?> tryApplyHotkey, Action suspendHotkey, Action resumeHotkey, Func<bool>? clearAwayHistory = null)
     {
         _settings = settings;
         _hotkey = current;
@@ -95,9 +102,34 @@ internal sealed class SettingsForm : Form
             _autoNote);
         UpdateAutoCover();
 
+        // ---- Away report ----
+        var away = settings.AwayReport!;
+        _awayAlways.Checked = away.ShowAlways;
+        _awayWhenSomething.Checked = !away.ShowAlways;
+        _awayKeepDays.Value = Math.Clamp(away.KeepDays, AwayReportSettings.MinKeepDays, AwayReportSettings.MaxKeepDays);
+        var clear = NewButton("Clear history", (_, _) =>
+        {
+            bool ok = clearAwayHistory?.Invoke() ?? false;
+            _awayStatus.Text = ok ? "History cleared." : "Couldn't clear the history right now.";
+        });
+        clear.Enabled = clearAwayHistory is not null;
+
+        var awayGroup = Group("Away report",
+            new Label { Text = "Show a report when I come back:", AutoSize = true },
+            Row(_awayWhenSomething, _awayAlways),
+            Row(new Label { Text = "Keep the history for", AutoSize = true, Anchor = AnchorStyles.Left }, _awayKeepDays,
+                new Label { Text = "days", AutoSize = true, Anchor = AnchorStyles.Left }),
+            Row(clear, _awayStatus),
+            new Label
+            {
+                Text = "The report lists what happened while the curtain was up, such as a wrong code or another app " +
+                       "taking over the screen. It never records what was typed.",
+                AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText
+            });
+
         var save = NewButton("Save", (_, _) => Save());
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
-        Controls.Add(Column(hotkeyGroup, autoGroup, Row(save, cancel)));
+        Controls.Add(Column(hotkeyGroup, autoGroup, awayGroup, Row(save, cancel)));
         AcceptButton = save;
         CancelButton = cancel;
     }
@@ -160,6 +192,9 @@ internal sealed class SettingsForm : Form
         auto.Minutes = (int)_autoMinutes.Value;
         auto.Warn = _autoWarn.Checked;
         auto.SkipWhenBusy = _autoSkipBusy.Checked;
+        var away = _settings.AwayReport!;
+        away.ShowAlways = _awayAlways.Checked;
+        away.KeepDays = (int)_awayKeepDays.Value;
         DialogResult = DialogResult.OK;
     }
 

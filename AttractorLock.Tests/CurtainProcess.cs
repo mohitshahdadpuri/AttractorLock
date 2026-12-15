@@ -80,6 +80,10 @@ internal sealed class TestDataDir : IDisposable
     public string CurtainLog => Path.Combine(Dir, "curtain.log");
     public string CurtainLogText => File.Exists(CurtainLog) ? File.ReadAllText(CurtainLog) : "(no curtain.log)";
     public PasswordStore Store => new(Dir, 1_000);
+    /// <summary>The away journal a test curtain or test tray writes (next to the lock log).</summary>
+    public string JournalPath => Path.Combine(Dir, AwayJournal.FileName);
+    public List<AwayEvent> JournalEvents() => AwayJournal.ReadAll(JournalPath);
+    public string[] JournalKinds() => JournalEvents().Select(e => e.Kind).ToArray();
 
     public TestDataDir(string? password = null)
     {

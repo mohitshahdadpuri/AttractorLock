@@ -34,8 +34,11 @@ internal static class Program
     {
         if (options.Test && !string.IsNullOrWhiteSpace(options.LockLogPath))
             CurtainLog.UseDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(options.LockLogPath))!);
+        // A curtain started by hand (no --session) still gets an id, so its away events group together.
+        Guid sessionId = options.Session ?? Guid.NewGuid();
         CurtainLog.Write($"curtain starting ({(options.Test ? "TEST mode" : "real mode")}" +
-            $", reason {options.Reason ?? "unknown"}{(options.Session is { } id ? ", session " + id.ToString("N") : "")})");
+            $", reason {options.Reason ?? "unknown"}, session {sessionId:N})");
+        var journal = new AwayJournal(AwayJournal.PathFor(options.Test, options.LockLogPath), sessionId);
 
         ILockAction lockAction = options.Test
             ? new SimulatedLockAction(options.LockLogPath)
@@ -65,7 +68,7 @@ internal static class Program
         }
 
         var app = new WpfApp { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
-        session = new CurtainSession(app, stored, lockAction, options.Test);
+        session = new CurtainSession(app, stored, lockAction, options.Test, journal, options.Reason);
         app.DispatcherUnhandledException += (_, e) =>
         {
             e.Handled = true;

@@ -40,12 +40,22 @@ screen is what actually keeps people out.
 | Choose another hotkey | Right-click the tray icon → **Settings…**, click the hotkey box and press the keys |
 | Cover the screen when you forget | Right-click the tray icon → **Settings…** → tick **Cover the screen after inactivity** and pick the minutes (off until you turn it on) |
 | Hold auto-cover for a while | Right-click the tray icon → **Pause auto-cover for 1 hour** |
+| See what happened while you were away | Right-click the tray icon → **Away report…** |
 | Try it without real locks | Right-click the tray icon → tick **Test mode** |
 | Change your password, or switch to a grid code | Right-click the tray icon → **Set password…** |
 
 Auto-cover warns you 15 seconds before it covers the screen, and holds back while a full-screen
 app, a presentation or a video call is on screen, while you're in Remote Desktop, and while a
 settings window is open.
+
+### While you were away
+
+When you come back and sign in, AttractorLock tells you if anything happened while the curtain
+was up: for example "someone entered a wrong code at 2:14 PM, so Windows locked", or
+"Teams.exe took over the screen at 2:20 PM". Click the notification, or open **Away report…**,
+for the full timeline. It records only what happened, never what was typed, and no camera,
+microphone or screenshots. In **Settings…** you can have a report every time, choose how long
+the history is kept (30 days by default) or clear it.
 
 ### Grid codes: a different code every time
 
@@ -111,7 +121,7 @@ CI runs both suites on Windows for every push to `main` and every pull request. 
 touches only Markdown files still reports both checks but skips the build and tests.
 
 [REAL_TESTING.md](REAL_TESTING.md) records the manual tests with real Windows locks done for v1.1.0,
-and lists the ones still to do for v1.2.0.
+and lists the ones still to do for v1.2.0 and later.
 
 ### Layout
 

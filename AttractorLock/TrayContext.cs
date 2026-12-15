@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -15,9 +16,12 @@ internal sealed record TrayOptions(bool ForcedTest, string? LockLogPath, TestHoo
     public static TrayOptions Real { get; } = new(false, null, TestHooks.None);
 }
 
+/// <summary>A curtain whose away report waits for the Windows unlock that follows it.</summary>
+internal sealed record PendingAwayReport(Guid Session, string JournalPath, bool Test);
+
 /// <summary>
-/// Owns the tray icon and menu, the hidden message window, the cover hotkey, the idle monitor and
-/// the settings. Every way it starts a curtain only covers the screen; what removes the curtain is
+/// Owns the tray icon and menu, the hidden message window, the cover hotkey, the idle monitor,
+/// the away reports and the settings. Every way it starts a curtain only covers the screen; what removes the curtain is
 /// decided inside the curtain process, unchanged.
 /// </summary>
 internal sealed class TrayContext : ApplicationContext
@@ -43,6 +47,9 @@ internal sealed class TrayContext : ApplicationContext
     private bool _sessionLocked;
     private TimeSpan? _pausedUntil;
     private bool _noPasswordNoticeShown;
+    private PendingAwayReport? _pendingReport;
+    private PendingAwayReport? _balloonReport;   // the balloon now showing is an away report
+    private bool _reportOpen;
     private bool _disposed;
 
     public TrayContext(PasswordStore store, SettingsStore settingsStore, TrayOptions options)
@@ -70,6 +77,7 @@ internal sealed class TrayContext : ApplicationContext
         _pauseItem = new ToolStripMenuItem("", null, (_, _) => TogglePause());
         menu.Items.Add(_pauseItem);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Away report…", null, (_, _) => OpenAwayReport(null));
         menu.Items.Add("Settings…", null, (_, _) => OpenSettings());
         menu.Items.Add("Set password…", null, (_, _) => { using (Modal()) SetPassword(); });
         var testItem = new ToolStripMenuItem("Test mode") { CheckOnClick = !options.ForcedTest, Checked = options.ForcedTest };
@@ -87,7 +95,9 @@ internal sealed class TrayContext : ApplicationContext
             ContextMenuStrip = menu
         };
         _tray.DoubleClick += (_, _) => LaunchCurtain(CommandLineOptions.ReasonTrayDoubleClick);
+        _tray.BalloonTipClicked += (_, _) => { if (_balloonReport is { } r) OpenAwayReport(r); };
         UpdateMenu();
+        AwayJournal.Trim(CurrentJournalPath, _settings.AwayReport!.KeepDays, DateTimeOffset.Now);
 
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -186,14 +196,16 @@ internal sealed class TrayContext : ApplicationContext
         if (p is null) { Notify("Couldn't start the curtain.", ToolTipIcon.Error); return; }
 
         Log($"curtain launched (reason {reason}, session {session:N}{(test ? ", TEST" : "")})");
+        var report = new PendingAwayReport(session, JournalPathFor(test), test);
         p.EnableRaisingEvents = true;
-        p.Exited += (_, _) => OnCurtainExited(p, test);
+        p.Exited += (_, _) => OnCurtainExited(p, report);
         _curtain = p;
     }
 
     /// <summary>Runs on a thread-pool thread. Locks immediately if the curtain died without a clean exit.</summary>
-    private void OnCurtainExited(Process p, bool test)
+    private void OnCurtainExited(Process p, PendingAwayReport report)
     {
+        bool test = report.Test;
         int code;
         try { code = p.ExitCode; } catch (Exception) { code = -1; }
 
@@ -203,6 +215,7 @@ internal sealed class TrayContext : ApplicationContext
             if (!test) Native.LockWorkStation();   // don't wait for the UI thread
             else if (_options.LockLogPath is { } log)
                 new SimulatedLockAction(log).Lock($"tray: curtain exited abnormally (code {code})");
+            RecordAbnormalExit(report, code);
         }
 
         _ui.Post(_ =>
@@ -215,12 +228,91 @@ internal sealed class TrayContext : ApplicationContext
             {
                 case TrayAction.NotifyConfigInvalid:
                     Notify("The curtain didn't start: no valid password is saved. Use \"Set password…\".", ToolTipIcon.Warning);
-                    break;
-                case TrayAction.LockWorkstation when test:
-                    Notify($"[TEST] The curtain exited abnormally (code {code}). Windows would be locked now.", ToolTipIcon.Warning);
-                    break;
+                    return;
+                case TrayAction.None when code == ExitCodes.AlreadyRunning:
+                    return;
             }
+            AfterCurtain(report, lockedWindows: action == TrayAction.LockWorkstation);
         }, null);
+    }
+
+    // ---------- Away report ----------
+
+    private string CurrentJournalPath => JournalPathFor(_testMode);
+
+    private string JournalPathFor(bool test) => AwayJournal.PathFor(test, test ? _options.LockLogPath : null);
+
+    /// <summary>
+    /// The curtain can't record its own kill, so the tray does. A crash or hang the curtain already
+    /// recorded itself (a hung curtain is terminated, which looks like a kill from here).
+    /// </summary>
+    private static void RecordAbnormalExit(PendingAwayReport report, int code)
+    {
+        var mine = AwaySession.Find(AwayJournal.ReadAll(report.JournalPath), report.Session);
+        if (mine?.Events[^1].Kind is AwayKinds.Crashed or AwayKinds.Hung) return;
+        string kind = code switch { ExitCodes.Crashed => AwayKinds.Crashed, ExitCodes.Hung => AwayKinds.Hung, _ => AwayKinds.Killed };
+        new AwayJournal(report.JournalPath, report.Session).Write(kind);
+    }
+
+    /// <summary>
+    /// Decides when the report for a finished curtain appears. If Windows locked (or the tray just
+    /// locked it), it waits for you to sign back in to Windows; otherwise it shows straight away.
+    /// A test curtain never really locks, so its report shows straight away too.
+    /// </summary>
+    private void AfterCurtain(PendingAwayReport report, bool lockedWindows)
+    {
+        var mine = AwaySession.Find(AwayJournal.ReadAll(report.JournalPath), report.Session);
+        if (mine is null) return;
+        bool windowsLocked = lockedWindows || mine.Events.Any(e => e.Kind == AwayKinds.WindowsLocked);
+        if (windowsLocked && !report.Test)
+        {
+            _pendingReport = report;
+            Log("away report waits for the Windows unlock");
+            return;
+        }
+        ShowAwayReport(report);
+    }
+
+    private void ShowAwayReport(PendingAwayReport report)
+    {
+        _pendingReport = null;
+        var away = _settings.AwayReport!;
+        AwayJournal.Trim(report.JournalPath, away.KeepDays, DateTimeOffset.Now);
+        var mine = AwaySession.Find(AwayJournal.ReadAll(report.JournalPath), report.Session);
+        if (mine is null) return;
+        var summary = new AwaySummary(mine);
+        if (!summary.SomethingHappened && !away.ShowAlways)
+        {
+            Log("away report: nothing to report");
+            return;
+        }
+        string text = (report.Test ? "[TEST] " : "") + summary.Headline + " Click for details.";
+        Log("away report: " + summary.Headline);
+        Notify(text, summary.SomethingHappened ? ToolTipIcon.Warning : ToolTipIcon.Info);
+        _balloonReport = report;
+    }
+
+    private void OpenAwayReport(PendingAwayReport? report)
+    {
+        if (_reportOpen) return;
+        _reportOpen = true;
+        try
+        {
+            string path = report?.JournalPath ?? CurrentJournalPath;
+            bool test = report?.Test ?? _testMode;
+            using (Modal())
+            using (var f = new AwayReportForm(path, test, report?.Session))
+                f.ShowDialog();
+        }
+        finally { _reportOpen = false; }
+    }
+
+    /// <summary>Empties the journal of the current mode. Returns false if it couldn't.</summary>
+    private bool ClearHistory()
+    {
+        bool ok = AwayJournal.Clear(CurrentJournalPath);
+        Log(ok ? "away history cleared" : "away history could not be cleared");
+        return ok;
     }
 
     // ---------- Auto-cover ----------
@@ -272,6 +364,7 @@ internal sealed class TrayContext : ApplicationContext
                 case SessionSwitchReason.SessionLogon:
                     _sessionLocked = false;
                     _idle.Restart();
+                    if (_pendingReport is { } pending) ShowAwayReport(pending);
                     break;
             }
         }, null);
@@ -292,7 +385,7 @@ internal sealed class TrayContext : ApplicationContext
         {
             using (Modal())
             using (var f = new SettingsForm(_settings.Clone(), _hotkey.Current, _hotkey.Registered, WindowsLockTimer.Read(),
-                       SystemInformation.TerminalServerSession, TryApplyHotkey, _hotkey.Suspend, _hotkey.Resume))
+                       SystemInformation.TerminalServerSession, TryApplyHotkey, _hotkey.Suspend, _hotkey.Resume, ClearHistory))
             {
                 if (f.ShowDialog() != DialogResult.OK) return;
                 var next = f.Result;
@@ -424,8 +517,11 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    private void Notify(string text, ToolTipIcon icon) =>
+    private void Notify(string text, ToolTipIcon icon)
+    {
+        _balloonReport = null;   // a new balloon replaces the one before it
         _tray.ShowBalloonTip(5000, _testMode ? "AttractorLock [TEST]" : "AttractorLock", text, icon);
+    }
 
     private static void Log(string message) => CurtainLog.Write("[tray] " + message);
 

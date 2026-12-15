@@ -25,6 +25,8 @@ internal sealed class AppSettings
 
     public AutoCoverSettings? AutoCover { get; set; } = new();
 
+    public AwayReportSettings? AwayReport { get; set; } = new();
+
     public NoticeSettings? Notices { get; set; } = new();
 
     [JsonExtensionData]
@@ -44,6 +46,8 @@ internal sealed class AppSettings
         HotkeyText = Hotkey.ToString();
         AutoCover ??= new AutoCoverSettings();
         AutoCover.Minutes = Math.Clamp(AutoCover.Minutes, AutoCoverSettings.MinMinutes, AutoCoverSettings.MaxMinutes);
+        AwayReport ??= new AwayReportSettings();
+        AwayReport.KeepDays = Math.Clamp(AwayReport.KeepDays, AwayReportSettings.MinKeepDays, AwayReportSettings.MaxKeepDays);
         Notices ??= new NoticeSettings();
         return this;
     }
@@ -63,6 +67,20 @@ internal sealed class AutoCoverSettings
     public bool Warn { get; set; } = true;
     /// <summary>Don't cover while a full-screen app, presentation, video or call is on screen.</summary>
     public bool SkipWhenBusy { get; set; } = true;
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
+}
+
+internal sealed class AwayReportSettings
+{
+    public const int MinKeepDays = 1;
+    public const int MaxKeepDays = 365;
+
+    /// <summary>False: a report only when something happened. True: one every time you come back.</summary>
+    public bool ShowAlways { get; set; }
+    /// <summary>Events older than this are dropped from away.jsonl (it is also capped at 256 KB).</summary>
+    public int KeepDays { get; set; } = AwayJournal.DefaultKeepDays;
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }
