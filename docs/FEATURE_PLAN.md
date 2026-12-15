@@ -4,18 +4,18 @@ Plan for the next five pieces of work, written against `main` at v1.1.1 (b8cdc00
 here is built yet. Each section says what the feature is for, how it keeps the safety
 promise, what changes in the code, how it is tested, and what still needs a decision.
 
-| # | Feature | Size | Suggested release |
+| # | Feature | Size | PR and release |
 |---|---|---|---|
-| 0 | [Shared groundwork](#0-shared-groundwork): settings file, Settings window, launch reasons, tray test mode | M | v1.2.0 |
-| 5 | [Choose the hotkey](#5-choose-the-hotkey) | S | v1.2.0 |
-| 1 | [Auto-cover on an idle timer](#1-auto-cover-on-an-idle-timer) | M | v1.2.0 |
-| 2 | ["While you were away" report](#2-while-you-were-away-report) | M | v1.3.0 |
-| 3 | [Windows Hello unlock](#3-windows-hello-unlock) | M to L | v1.4.0 |
-| 4 | [Bluetooth: cover when your phone leaves, and unlocking](#4-bluetooth-cover-when-your-phone-leaves-and-unlocking) | L | v1.5.0 (cover); unlock after a spike |
+| 0 | [Shared groundwork](#0-shared-groundwork): settings file, Settings window, launch reasons, tray test mode | M | PR 1, v1.2.0 |
+| 5 | [Choose the hotkey](#5-choose-the-hotkey) | S | PR 1, v1.2.0 |
+| 1 | [Auto-cover on an idle timer](#1-auto-cover-on-an-idle-timer) | M | PR 1, v1.2.0 |
+| 2 | ["While you were away" report](#2-while-you-were-away-report) | M | PR 2, v1.3.0 |
+| 3 | [Windows Hello unlock](#3-windows-hello-unlock) | M to L | PR 3, v1.4.0 |
+| 4 | [Bluetooth: cover when your phone leaves, and unlocking](#4-bluetooth-cover-when-your-phone-leaves-and-unlocking) | L | PR 4, v1.5.0 (cover); unlock after a spike |
 
 Sizes: **S** is a day or two, **M** is about a week, **L** is more than a week, each
 including tests and a real-testing round. [Build order](#build-order) explains the sequence.
-[Open questions](#open-questions) collects every decision that needs an answer.
+[Decisions](#decisions) records the answers to the questions this plan raised (decided 15 Dec 2026).
 
 ## The rules every feature keeps
 
@@ -163,7 +163,7 @@ it can happen: an idle cover may occasionally end as a real Windows lock.
 
 | Setting | Default | Range |
 |---|---|---|
-| Cover the screen after inactivity | Off (see open question) | |
+| Cover the screen after inactivity | Off (decision 1) | |
 | Minutes | 5 | 1 to 60 |
 | Warn 15 seconds before | On | |
 | Not while a video, call or presentation is on screen | On | |
@@ -176,8 +176,8 @@ The tray tooltip shows "covers after 5 min idle" when it's on. The menu gets a q
 - **Sleep:** if the PC sleeps before the idle timer fires, nothing happens; on wake the timer
   starts fresh. If the curtain is up when the PC sleeps, today's behaviour applies unchanged.
 - **Remote Desktop:** `GetLastInputInfo` follows the session that the tray runs in. Auto-cover
-  in an RDP session covers the remote session's screen, not the local one. Recommend pausing
-  while `SystemInformation.TerminalServerSession` is true (open question).
+  in an RDP session covers the remote session's screen, not the local one. It pauses while
+  `SystemInformation.TerminalServerSession` is true (decision 2).
 - **Mouse-jiggler apps and some drivers** inject input and reset the idle clock, so
   auto-cover never fires. That's the user's choice; Settings can't detect it.
 - **Test mode:** idle covers launch test curtains like any other launch.
@@ -346,8 +346,11 @@ never locked. Two practical consequences:
 - If a third-party MFA product has Hello turned off by policy, `CheckAvailabilityAsync` returns
   `DisabledByPolicy`, the Hello option is hidden and the curtain behaves exactly as today.
 
-Whether dismissing a privacy curtain with Hello is acceptable under a given company's policy
-is for the user to judge; Settings can say plainly that it's a local check.
+**Decided (decision 7): a local Hello check is not acceptable on endpoint-MFA desks.** So
+Hello ships **off by default** and is never turned on automatically, even where Windows reports
+it as available. It's an opt-in for PCs without endpoint MFA, and the Settings section says
+plainly that it's a local check that doesn't satisfy the company's MFA. On an endpoint-MFA desk
+the curtain behaves exactly as today: password or grid code only.
 
 ### The hard part: Windows shows the Hello prompt, not us
 
@@ -465,8 +468,10 @@ app exists to avoid.
 **Edge cases**
 
 - **Bluetooth turned off or adapter missing:** at start, the option shows "Bluetooth is off" and
-  doesn't arm. If the radio goes off while armed, covering is the safe choice, but it would also
-  cover whenever you toggle airplane mode at your desk (open question).
+  doesn't arm. If the radio goes off while armed, the curtain covers (decision 8), and every
+  unlock method you've configured (password or grid code, and Windows Hello if you turned it
+  on) still works. The away report records "Bluetooth turned off" as the reason, so a cover
+  after toggling airplane mode at your desk isn't a mystery.
 - **Someone keeps your phone's signal present** (or you leave the phone on the desk): no cover,
   but the hotkey and idle timer still work. It can only fail to cover, never uncover.
 - **Sleep:** the monitor pauses while the PC sleeps and on wake waits for one full N seconds
@@ -500,10 +505,12 @@ between your phone and the PC would open the curtain. The realistic options are:
 | C. Phone as a passkey via Windows' WebAuthn API | Yes | M to L | `webauthn.dll` on Windows 11 can use a phone as a passkey over the "hybrid" transport (QR code once, then a linked phone, with a Bluetooth proximity check built in). You'd unlock the curtain by approving on the phone with its own fingerprint or face. This is a real secret (a key in the phone's secure hardware) plus proximity. Needs a spike to confirm a desktop app can use its own relying-party id and that the prompt behaves over the topmost curtain; it's another system dialog, so it reuses feature 3's `HelloPending` exception. |
 | D. A custom companion phone app | Yes | L | An Android app holding a key in the phone's keystore; the PC sends a fresh challenge over Bluetooth LE, you approve with the phone's biometric, the app signs it, the PC checks the signature. Full control, but two apps to build, pair and keep secure. (Microsoft's old Companion Device Framework is deprecated, so it's not an option.) |
 
-**Recommendation:** ship 4a, add option B straight after (it's small and keeps the rule), and
-run a short spike on option C after feature 3 lands, because it reuses feature 3's prompt
-handling and gives a real "unlock with my phone" without building a phone app. Keep D as the
-fallback if C doesn't work out.
+**Decided (decision 9): proximity alone (option A) never unlocks.** Plan: ship 4a, add option B
+straight after (it's small and keeps the rule), and run a short spike on option C after
+feature 3 lands, because it reuses feature 3's prompt handling and gives a real "unlock with my
+phone" without building a phone app. Keep D as the fallback if C doesn't work out. Because
+Hello is off on endpoint-MFA desks (decision 7), option B there opens the password or grid box
+rather than the Hello prompt.
 
 ---
 
@@ -540,8 +547,7 @@ inside the curtain, where the keyboard hook decides what gets through.
 - Applied immediately: unregister the old one, register the new one, no restart.
 - Everything that says "Ctrl+Break" uses the current hotkey: the **Launch now** menu item, the
   tray tooltip, and the "HOTKEY IN USE" warning. READMEs say "your hotkey (Ctrl+Break by default)".
-- Optional, small: a second hotkey slot, for people who use both a laptop keyboard and a
-  docked keyboard (open question).
+- One hotkey only. A second slot (for a laptop keyboard plus a docked one) isn't planned (decision 10).
 
 ### Edge cases
 
@@ -569,44 +575,38 @@ S, after the groundwork.
 
 ## Build order
 
-1. **Groundwork (0a to 0d)** in one PR. Everything else uses it; on its own it adds the
-   Settings window and the tray test harness.
-2. **Choose the hotkey (5).** Smallest feature, and it proves the settings file, the Settings
-   window and the tray E2E harness on something simple.
-3. **Auto-cover on idle (1).** Adds the automatic-launch path (`TryAutoLaunch`) that feature 4a reuses.
-   Release **v1.2.0** after a real-testing round for 0, 5 and 1.
-4. **Away report (2).** By now there are several launch reasons worth reporting. Feature 3 then
-   adds Hello events to an existing journal rather than inventing its own. Release **v1.3.0**.
-5. **Windows Hello (3).** Includes the target-framework change and the foreground and keyboard
-   exception that 4b option C would reuse. Release **v1.4.0**.
-6. **Bluetooth cover (4a)**, starting with the measuring spike, then option B. Release **v1.5.0**.
-7. **Spike on phone unlock (4b, option C)**, then decide between C and D.
+Decided 15 Dec 2026 (decision 11): the idle cover and the choosable hotkey go in the first PR,
+and every other feature follows in its own PR, one at a time.
 
-Each step updates `README.md`, `AttractorLock/README.md` (the behaviour table) and adds a
+1. **PR 1: groundwork (0a to 0d), choose the hotkey (5) and auto-cover on idle (1).** The hotkey
+   proves the settings file, the Settings window and the tray test harness on something simple;
+   idle cover adds the automatic-launch path (`TryAutoLaunch`) that feature 4a reuses. Release
+   **v1.2.0** after a real-testing round.
+2. **PR 2: away report (2).** By now there are several launch reasons worth reporting, and
+   feature 3 can add Hello events to an existing journal. Release **v1.3.0**.
+3. **PR 3: Windows Hello (3),** off by default (decision 7). Includes the target-framework change
+   and the foreground and keyboard exception that 4b option C would reuse. Release **v1.4.0**.
+4. **PR 4: Bluetooth cover (4a),** after the measuring spike, then option B in a small follow-up.
+   Release **v1.5.0**.
+5. **Spike on phone unlock (4b, option C)**, then decide between C and D.
+
+Each PR updates `README.md`, `AttractorLock/README.md` (the behaviour table) and adds a
 section to `REAL_TESTING.md` for its real-lock round, as v1.1.0 did.
 
-## Open questions
+## Decisions
 
-These need your decision before or during the work. The plan assumes the recommended answer
-unless you say otherwise.
+Answered 15 Dec 2026. Where the answer was "as recommended", the plan's recommendation stands.
 
-1. **Auto-cover default (1).** Off by default for everyone, or on at 5 minutes for new installs
-   only? Recommended: off, with a one-time balloon after the upgrade pointing to Settings.
-2. **Auto-cover in Remote Desktop sessions (1).** Pause it there? Recommended: yes.
-3. **Warning before an idle cover (1).** Keep the 15-second balloon, or cover silently?
-   Recommended: keep it, on by default.
-4. **Which away events count as "something happened" (2).** Is a cancelled Access dialog worth
-   a report on its own? Recommended: yes, since it means someone clicked Access.
-5. **Intruder photo (2).** An opt-in webcam snapshot on a wrong code, stored locally only?
-   Recommended: not now. It raises privacy and workplace-policy questions, and the camera may
-   be in use by Hello.
-6. **Windows Hello first (3).** Should clicking Access go straight to the Hello prompt when
-   Hello is available? Recommended: yes, with Cancel falling back to the password box.
-7. **Hello and company policy (3).** Is a local Hello check acceptable on the endpoint-MFA desks
-   this app is for? That's your call; the plan hides the option where policy disables Hello.
-8. **Bluetooth radio switched off while armed (4a).** Cover (safer) or ignore (fewer surprises)?
-   Recommended: cover, and say why in the away report.
-9. **Phone unlock (4b).** Agree that proximity alone (option A) is out? Go ahead with option B
-   after 4a, and a spike on option C?
-10. **Second hotkey slot (5).** Worth adding? Recommended: no for now.
-11. **Release slicing.** Ship as v1.2.0 to v1.5.0 as above, or batch 1 and 2 together?
+| # | Question | Decision |
+|---|---|---|
+| 1 | Auto-cover default (1) | Off for everyone, with a one-time balloon after the upgrade pointing to Settings. |
+| 2 | Auto-cover in Remote Desktop sessions (1) | Paused while in a Remote Desktop session. |
+| 3 | Warning before an idle cover (1) | Keep the 15-second balloon, on by default. |
+| 4 | Does a cancelled Access dialog count as "something happened" (2) | Yes, since it means someone clicked Access. |
+| 5 | Intruder photo (2) | Not now. No camera, microphone or screenshots. |
+| 6 | Go straight to Windows Hello when you click Access (3) | Yes, when the user has turned Hello on; Cancel falls back to the password box. |
+| 7 | Is a local Hello check acceptable on endpoint-MFA desks (3) | No. Hello ships off by default and is opt-in only (see feature 3). |
+| 8 | Bluetooth radio switched off while armed (4a) | Cover, and still allow every other configured unlock method. |
+| 9 | Proximity alone never unlocks (4b) | Agreed. Option B after 4a, then a spike on option C. |
+| 10 | Second hotkey slot (5) | No. |
+| 11 | Release slicing | Idle cover and choosable hotkey (with the groundwork) in the first PR, then each other feature in its own PR. |
