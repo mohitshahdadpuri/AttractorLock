@@ -110,6 +110,7 @@ touches only Markdown files still reports both checks but skips the build and te
 | `AttractorLock/` | The app: tray listener, curtain, password store, grid codes, attractor page |
 | `AttractorLock.Tests/` | xUnit tests, including UI Automation E2E tests |
 | `installer/` | Per-user install and uninstall scripts |
+| `docs/` | The logo files and [FEATURE_PLAN.md](docs/FEATURE_PLAN.md), the plan for the next features |
 | `tools/make-logo.ps1` | Draws the logo from the Lorenz equations and writes the `.ico`, `docs/logo.png` and `docs/logo.svg` |
 | `.github/workflows/ci.yml` | Build and test on Windows |
 
