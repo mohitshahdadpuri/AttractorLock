@@ -98,7 +98,8 @@ $env:ATTRACTORLOCK_E2E = "1"; dotnet test AttractorLock.sln --filter Category=E2
 
 The E2E tests cover your screen and press real keys for a couple of minutes, but always in test
 mode, so Windows is never really locked. Don't touch the mouse or keyboard while they run.
-CI runs both suites on Windows for every push to `main` and every pull request.
+CI runs both suites on Windows for every push to `main` and every pull request. A change that
+touches only Markdown files still reports both checks but skips the build and tests.
 
 [REAL_TESTING.md](REAL_TESTING.md) records the manual tests with real Windows locks done for v1.1.0.
 

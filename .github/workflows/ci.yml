@@ -1,13 +1,13 @@
 name: CI
 
-# Documentation-only changes (README and other Markdown) don't need a build. A push or PR
-# that also touches anything else still runs everything.
+# Every push to main and every pull request runs both jobs, because main requires both checks
+# to pass. When a change touches only Markdown files, each job still reports its check but skips
+# the build and tests, so a docs-only pull request can merge without a full build. A change that
+# also touches anything else runs everything.
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md']
   pull_request:
-    paths-ignore: ['**.md']
   workflow_dispatch:
 
 jobs:
@@ -16,17 +16,41 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          fetch-depth: 0
+      - name: Docs-only change?
+        id: changes
+        shell: bash
+        run: |
+          # Prints docs_only=true only when every changed file is Markdown. Anything unusual
+          # (manual run, unknown base, no changed files) runs the full build.
+          docs_only=false
+          case "${{ github.event_name }}" in
+            pull_request) base="${{ github.event.pull_request.base.sha }}"; head="${{ github.event.pull_request.head.sha }}" ;;
+            push)         base="${{ github.event.before }}";                head="${{ github.sha }}" ;;
+            *)            base=""; head="" ;;
+          esac
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only "$base...$head")
+            echo "Changed files:"; echo "$files"
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qv '\.md$'; then docs_only=true; fi
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          if [ "$docs_only" = true ]; then echo "Only Markdown changed: build and tests are skipped."; fi
       - name: Check line endings
         shell: bash
         run: |
           # The repository must store LF only; .gitattributes turns it into CRLF on checkout.
           bad=$(git ls-files --eol | awk '$1 != "i/lf" && $1 != "i/none" && $1 != "i/-text"')
           if [ -n "$bad" ]; then echo "Files stored with CRLF:"; echo "$bad"; exit 1; fi
-      - run: dotnet build AttractorLock.sln -c Release
+      - uses: actions/setup-dotnet@v4
+        if: steps.changes.outputs.docs_only != 'true'
+        with:
+          dotnet-version: 8.0.x
+      - if: steps.changes.outputs.docs_only != 'true'
+        run: dotnet build AttractorLock.sln -c Release
       - name: Unit, integration and process tests
+        if: steps.changes.outputs.docs_only != 'true'
         run: dotnet test AttractorLock.sln -c Release --no-build --logger "console;verbosity=normal"
 
   e2e:
@@ -34,11 +58,35 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Docs-only change?
+        id: changes
+        shell: bash
+        run: |
+          # Prints docs_only=true only when every changed file is Markdown. Anything unusual
+          # (manual run, unknown base, no changed files) runs the full build.
+          docs_only=false
+          case "${{ github.event_name }}" in
+            pull_request) base="${{ github.event.pull_request.base.sha }}"; head="${{ github.event.pull_request.head.sha }}" ;;
+            push)         base="${{ github.event.before }}";                head="${{ github.sha }}" ;;
+            *)            base=""; head="" ;;
+          esac
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only "$base...$head")
+            echo "Changed files:"; echo "$files"
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qv '\.md$'; then docs_only=true; fi
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          if [ "$docs_only" = true ]; then echo "Only Markdown changed: build and tests are skipped."; fi
       - uses: actions/setup-dotnet@v4
+        if: steps.changes.outputs.docs_only != 'true'
         with:
           dotnet-version: 8.0.x
-      - run: dotnet build AttractorLock.sln -c Release
+      - if: steps.changes.outputs.docs_only != 'true'
+        run: dotnet build AttractorLock.sln -c Release
       - name: E2E tests (always in --test mode, never locks)
+        if: steps.changes.outputs.docs_only != 'true'
         env:
           ATTRACTORLOCK_E2E: "1"
         run: dotnet test AttractorLock.sln -c Release --no-build --filter Category=E2E --logger "console;verbosity=normal"
