@@ -27,6 +27,8 @@ internal sealed class AppSettings
 
     public AwayReportSettings? AwayReport { get; set; } = new();
 
+    public WindowsHelloSettings? WindowsHello { get; set; } = new();
+
     public NoticeSettings? Notices { get; set; } = new();
 
     [JsonExtensionData]
@@ -49,6 +51,7 @@ internal sealed class AppSettings
         AwayReport ??= new AwayReportSettings();
         AwayReport.KeepDays = Math.Clamp(AwayReport.KeepDays, AwayReportSettings.MinKeepDays, AwayReportSettings.MaxKeepDays);
         Notices ??= new NoticeSettings();
+        WindowsHello ??= new WindowsHelloSettings();
         return this;
     }
 
@@ -81,6 +84,20 @@ internal sealed class AwayReportSettings
     public bool ShowAlways { get; set; }
     /// <summary>Events older than this are dropped from away.jsonl (it is also capped at 256 KB).</summary>
     public int KeepDays { get; set; } = AwayJournal.DefaultKeepDays;
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
+}
+
+internal sealed class WindowsHelloSettings
+{
+    /// <summary>
+    /// Off by default, and never turned on automatically (decision 7 in docs/FEATURE_PLAN.md): it's a
+    /// check on this PC only, which isn't acceptable on desks with endpoint MFA.
+    /// </summary>
+    public bool Enabled { get; set; }
+    /// <summary>When on: clicking Access goes straight to the Hello prompt, and Cancel shows the password box (decision 6).</summary>
+    public bool TryFirst { get; set; } = true;
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }

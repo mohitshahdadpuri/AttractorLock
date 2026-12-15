@@ -58,9 +58,9 @@ public sealed class E2ETests : IDisposable
             .Select(w => w.AutomationId == "AccessDialog" ? w : w.FindFirstChild(cf => cf.ByAutomationId("AccessDialog"))?.AsWindow())
             .FirstOrDefault(w => w is not null), Short, "password dialog");
 
-    private CurtainProcess StartAndWait(TestDataDir data)
+    private CurtainProcess StartAndWait(TestDataDir data, IReadOnlyDictionary<string, string>? env = null)
     {
-        var p = CurtainProcess.Start(data);
+        var p = CurtainProcess.Start(data, env);
         var c = Curtain(p);
         try { c.SetForeground(); } catch (Exception) { /* the curtain also activates itself */ }
         WaitForForeground(p);
@@ -559,5 +559,145 @@ public sealed class E2ETests : IDisposable
         p.Process.Kill();
         Assert.True(p.WaitForExit(Short));
         Assert.Equal(TrayAction.LockWorkstation, CurtainExitPolicy.Decide(p.Process.ExitCode));
+    }
+
+    // ---------- Windows Hello (fake verifier: test mode only, no camera needed) ----------
+
+    private static Dictionary<string, string> FakeHello(string mode, int? timeoutMs = null)
+    {
+        var env = new Dictionary<string, string> { [HelloVerifiers.FakeVar] = mode };
+        if (timeoutMs is { } t) env[HelloVerifiers.TimeoutVar] = t.ToString();
+        return env;
+    }
+
+    private static bool HasHelloButton(Window dialog) =>
+        dialog.FindFirstDescendant(cf => cf.ByAutomationId("HelloButton")) is not null;
+
+    [E2EFact]
+    public void Hello_Verified_ExitsCleanly_WithoutThePasswordBox()
+    {
+        using var data = new TestDataDir(Password);
+        data.EnableHello();
+        using var p = StartAndWait(data, FakeHello("verified"));
+
+        OpenDialog(p);
+
+        AssertExitsCleanly(p);
+        Assert.Empty(p.LockLogReasons());
+        Assert.Contains(data.JournalEvents(), e => e.Kind == AwayKinds.UnlockedWithSecret && e.Detail == AwayKinds.ByWindowsHello);
+    }
+
+    [E2EFact]
+    public void Hello_Cancelled_FallsBackToThePasswordBox_AndThePasswordWorks()
+    {
+        using var data = new TestDataDir(Password);
+        data.EnableHello();
+        using var p = StartAndWait(data, FakeHello("canceled"));
+
+        OpenDialog(p);
+        Assert.True(HasHelloButton(Dialog(p)));
+        SubmitPassword(p, Password);
+
+        AssertExitsCleanly(p);
+        Assert.Empty(p.LockLogReasons());
+        Assert.Equal(new[] { AwayKinds.Covered, AwayKinds.AccessOpened, AwayKinds.HelloCancelled, AwayKinds.UnlockedWithSecret },
+            data.JournalKinds());
+    }
+
+    [E2EFact]
+    public void Hello_Failed_LocksLikeAWrongCode()
+    {
+        using var data = new TestDataDir(Password);
+        data.EnableHello();
+        using var p = StartAndWait(data, FakeHello("failed"));
+
+        OpenDialog(p);
+
+        AssertExitsCleanly(p);   // the simulated lock closes the curtain as a real one would
+        Assert.Equal("windows hello failed", p.LockLogReasons().First());
+        Assert.Contains(data.JournalEvents(), e => e.Kind == AwayKinds.HelloFailed && e.Detail == AwayKinds.Locked);
+    }
+
+    [E2EFact]
+    public void Hello_NoAnswer_LocksAfterTheDeadline()
+    {
+        using var data = new TestDataDir(Password);
+        data.EnableHello();
+        using var p = StartAndWait(data, FakeHello("hang", timeoutMs: 2000));
+
+        OpenDialog(p);
+        Thread.Sleep(1000);
+        Assert.Empty(p.LockLogReasons());
+
+        AssertExitsCleanly(p, TimeSpan.FromSeconds(15));
+        Assert.Equal("windows hello timed out", p.LockLogReasons().First());
+        Assert.Contains(data.JournalEvents(), e => e.Kind == AwayKinds.HelloTimedOut);
+    }
+
+    [E2EFact]
+    public void Hello_AnotherAppTakingForegroundDuringTheCheck_StillLocks()
+    {
+        using var data = new TestDataDir(Password);
+        data.EnableHello();
+        using var p = StartAndWait(data, FakeHello("hang", timeoutMs: 60_000));
+        OpenDialog(p);
+        WaitFor(() => data.CurtainLogText.Contains("windows hello: prompt opened") ? "ok" : null, Short, "the Hello check to start");
+
+        using var thief = Process.Start("notepad.exe")!;
+        try
+        {
+            StealForeground(thief);
+
+            AssertExitsCleanly(p);
+            Assert.Equal("focus lost", p.LockLogReasons().First());
+        }
+        finally
+        {
+            try { thief.Kill(); } catch (Exception) { }
+        }
+    }
+
+    [E2EFact]
+    public void Hello_Unavailable_ShowsThePasswordBoxWithoutTheHelloButton()
+    {
+        using var data = new TestDataDir(Password);
+        data.EnableHello();
+        using var p = StartAndWait(data, FakeHello("unavailable"));
+
+        OpenDialog(p);
+        Assert.False(HasHelloButton(Dialog(p)));
+        SubmitPassword(p, Password);
+
+        AssertExitsCleanly(p);
+        Assert.Contains(data.JournalEvents(), e => e.Kind == AwayKinds.HelloUnavailable && e.Detail == nameof(HelloAvailability.NotConfiguredForUser));
+    }
+
+    [E2EFact]
+    public void Hello_NotTriedFirst_IsOfferedAsAButton()
+    {
+        using var data = new TestDataDir(Password);
+        data.EnableHello(tryFirst: false);
+        using var p = StartAndWait(data, FakeHello("verified"));
+
+        OpenDialog(p);
+        var dlg = Dialog(p);
+        dlg.FindFirstDescendant(cf => cf.ByAutomationId("HelloButton")).AsButton().Invoke();
+
+        AssertExitsCleanly(p);
+        Assert.Empty(p.LockLogReasons());
+    }
+
+    [E2EFact]
+    public void Hello_IsNeverUsedUnlessTurnedOnInSettings()
+    {
+        using var data = new TestDataDir(Password);
+        using var p = StartAndWait(data, FakeHello("verified"));
+
+        OpenDialog(p);
+        var dlg = Dialog(p);
+        Assert.False(HasHelloButton(dlg));
+        SubmitPassword(p, Password);
+        AssertExitsCleanly(p);
+        Assert.DoesNotContain(data.JournalEvents(), e => e.Detail == AwayKinds.ByWindowsHello);
     }
 }

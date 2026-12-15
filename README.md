@@ -27,7 +27,7 @@ The installer puts the app in `%LOCALAPPDATA%\Programs\AttractorLock`, starts it
 and adds it to **Settings › Apps**, where you can uninstall it. Running a newer installer
 upgrades in place and keeps your password.
 
-**Requirements:** Windows 10 or 11 (x64) and the WebView2 runtime, which comes preinstalled on
+**Requirements:** Windows 10 version 2004 or later, or Windows 11 (x64) and the WebView2 runtime, which comes preinstalled on
 current Windows. **Your Windows account must have a password or PIN**, because the Windows lock
 screen is what actually keeps people out.
 
@@ -41,6 +41,7 @@ screen is what actually keeps people out.
 | Cover the screen when you forget | Right-click the tray icon → **Settings…** → tick **Cover the screen after inactivity** and pick the minutes (off until you turn it on) |
 | Hold auto-cover for a while | Right-click the tray icon → **Pause auto-cover for 1 hour** |
 | See what happened while you were away | Right-click the tray icon → **Away report…** |
+| Come back with your face or fingerprint | Right-click the tray icon → **Settings…** → tick **Unlock with Windows Hello** (off until you turn it on; not for PCs with endpoint MFA) |
 | Try it without real locks | Right-click the tray icon → tick **Test mode** |
 | Change your password, or switch to a grid code | Right-click the tray icon → **Set password…** |
 
@@ -56,6 +57,15 @@ was up: for example "someone entered a wrong code at 2:14 PM, so Windows locked"
 for the full timeline. It records only what happened, never what was typed, and no camera,
 microphone or screenshots. In **Settings…** you can have a report every time, choose how long
 the history is kept (30 days by default) or clear it.
+
+### Windows Hello (opt-in)
+
+On a PC with a face camera or fingerprint reader, you can turn on **Unlock with Windows Hello**
+in **Settings…**. Clicking Access then opens the Windows Hello prompt straight away; cancel it
+to type your password or code instead. It's off by default and stays off unless you turn it on,
+because it's a check on this PC only: it doesn't sign in to Windows and doesn't count as your
+company's MFA. **Leave it off on a PC with endpoint MFA.** If Windows Hello fails too many times
+or nobody answers the prompt within a minute, Windows locks, just like a wrong code.
 
 ### Grid codes: a different code every time
 
@@ -80,8 +90,9 @@ PIN always gets you back to your desktop.
 
 | Situation | What happens |
 |---|---|
-| Correct password or code | Curtain closes, desktop exactly as you left it |
+| Correct password or code, or Windows Hello (if turned on) | Curtain closes, desktop exactly as you left it |
 | Wrong code, Alt+F4, another app taking focus | Windows locks, and the curtain closes |
+| Windows Hello fails too many times, or its prompt is left for a minute | Windows locks, and the curtain closes |
 | PC goes to sleep | Windows locks; on wake you get the Windows lock screen |
 | Curtain crashes, freezes or is killed | Windows locks; the desktop is never exposed |
 | Password file missing or damaged | The curtain refuses to start, and you're asked to set a new password |

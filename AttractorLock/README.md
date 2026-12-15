@@ -18,6 +18,8 @@ Every monitor gets its own curtain window and its own **Access** button (bottom-
 that monitor), so the button can never fall into a gap between screens.
 - **Correct password** → the app closes, your desktop is exactly as you left it.
 - **Wrong password** → Windows locks instantly (unlock with your normal Windows password).
+- **Windows Hello**, if you turned it on → the Windows Hello prompt opens first; see
+  [Windows Hello](#windows-hello-off-until-you-turn-it-on).
 
 ### Why you can never get locked out of your own machine
 Every escape route ends at the real Windows lock screen. **As soon as Windows reports the
@@ -42,6 +44,12 @@ with no loop and no dependence on an "unlocked" notification.
 | Settings file missing / damaged | Defaults are used (Ctrl+Break, auto-cover off); a damaged file is replaced the next time you save |
 | Auto-cover with no valid password saved | It doesn't start a curtain; the tray tells you once |
 | Away journal can't be written (disk full, file locked) | The event is dropped; the curtain carries on as normal |
+| Windows Hello verifies you | App exits, desktop revealed, as with the right password |
+| Windows Hello cancelled, or not available (no sensor, busy, not set up, turned off by policy) | The password box opens; nothing locks |
+| Windows Hello fails too many times | Windows locks, as with a wrong password |
+| Windows Hello prompt left unanswered for 60 s | Windows locks |
+| Another app takes focus while the Hello prompt is up | Windows locks, as always |
+| PC sleeps while the Hello prompt is up | The prompt is closed; on wake the curtain is as normal |
 
 ### Shortcuts
 - **Blocked:** Windows key (Start, Win+D, Win+Tab…), Alt+Tab, Alt+Esc, Ctrl+Esc,
@@ -84,6 +92,33 @@ unlocks anything.
 - If Windows itself locks the PC sooner (a screen saver with sign-in, or a company policy), the
   Settings window says so, because Windows would lock first and you'd never see the curtain.
 
+### Windows Hello (off until you turn it on)
+In **Settings… → Windows Hello**, tick **Unlock with Windows Hello**. Settings shows whether Windows
+Hello is ready on this PC in plain words. With **Go straight to Windows Hello when I click Access**
+ticked (the default once Hello is on), Access opens the Windows Hello prompt over the curtain on
+that monitor; **Cancel** in the prompt opens the password box, which also has a **Use Windows
+Hello** button to try again. Untick it to start at the password box, with that button.
+
+It's **off by default and never turned on automatically**, even where Windows says Hello is
+available. It's a check by this app on this PC only: it asks Windows "is this the signed-in user?".
+It doesn't sign in to Windows, doesn't touch the Windows lock screen or your company's MFA, and
+doesn't count as an MFA check. **Don't turn it on for a PC with endpoint MFA.**
+
+How it stays safe:
+- Your face, fingerprint or Windows Hello PIN is a secret like your password, so it counts as
+  one. Your password or grid code always works too.
+- The prompt is drawn by Windows (`CredentialUIBroker.exe`), not by the curtain. While a check is
+  under way, and only then, that window counts as the curtain's for the focus guard, and keys
+  reach it so you can type your Windows Hello PIN. It's recognised by its program file in the
+  Windows system folder, never by window title. Any other window taking focus still locks, and the
+  blocked shortcuts stay blocked.
+- The exception lasts at most 60 seconds. If nobody answers by then, Windows locks.
+- Too many failed tries lock Windows, like a wrong code.
+
+Windows Hello needs Windows 10 version 2004 or later, which is also what this version of
+AttractorLock needs. The curtain log shows each check (`windows hello: …`), and if another window
+takes the foreground during a check it logs that program's path.
+
 ### Away report
 The curtain and the tray write what happens while a curtain is up to an **away journal**,
 `%LOCALAPPDATA%\AttractorLock\away.jsonl`, one JSON line per event:
@@ -101,7 +136,10 @@ The curtain and the tray write what happens while a curtain is up to an **away j
 | `focus-lost` | another app took the foreground (only its process name, for example `Teams.exe`) |
 | `slept`, `woke` | the PC went to sleep and woke |
 | `windows-locked` | Windows locked and the curtain closed |
-| `unlocked-with-secret` | your password or code |
+| `unlocked-with-secret` | your password or code (`"detail":"windows-hello"` for Windows Hello) |
+| `hello-failed`, `hello-timed-out` | Windows Hello failed too many times, or its prompt was left unanswered, and whether Windows locked |
+| `hello-cancelled` | the Windows Hello prompt was cancelled |
+| `hello-unavailable` | Windows Hello is on in Settings but couldn't be used, with why (once per curtain) |
 | `crashed`, `hung` | written by the curtain as it locks and quits |
 | `killed` | written by the tray when the curtain was ended from outside |
 
@@ -121,7 +159,7 @@ event log, which a normal user can't read), so the report stops at "Windows lock
 
 ### Settings file
 Settings live in `%APPDATA%\AttractorLock\settings.json`, next to the password file. It holds the
-hotkey, auto-cover and away report choices only, never your password. It is written atomically, unknown
+hotkey, auto-cover, away report and Windows Hello choices only, never your password. It is written atomically, unknown
 fields are kept, and a missing or damaged file just means the defaults.
 
 ```json
@@ -130,6 +168,7 @@ fields are kept, and a missing or damaged file just means the defaults.
   "Hotkey": "Ctrl+Break",
   "AutoCover": { "Enabled": false, "Minutes": 5, "Warn": true, "SkipWhenBusy": true },
   "AwayReport": { "ShowAlways": false, "KeepDays": 30 },
+  "WindowsHello": { "Enabled": false, "TryFirst": true },
   "Notices": { "AutoCoverIntroShown": true }
 }
 ```
@@ -229,6 +268,9 @@ Test curtains and test trays write their away journal next to the lock log too (
 and a test curtain's report shows straight away, labelled [TEST]. Only a
 test tray reads the `ATTRACTORLOCK_TEST_IDLE`, `ATTRACTORLOCK_TEST_SCREEN_BUSY` and
 `ATTRACTORLOCK_TEST_MINUTE_MS` variables, which fake inactivity, a busy screen and a short minute.
+Only a test curtain reads `ATTRACTORLOCK_TEST_FAKE_HELLO` (`verified`, `canceled`, `failed`,
+`unavailable` or `hang`), which answers in place of Windows Hello so the tests need no camera, and
+`ATTRACTORLOCK_TEST_HELLO_TIMEOUT_MS`, which shortens the 60-second Hello deadline.
 The tray tests never press Ctrl+Break, because on a PC running the real tray that would start a
 real curtain.
 

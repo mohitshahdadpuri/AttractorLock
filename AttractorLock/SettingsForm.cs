@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace AttractorLock;
@@ -33,6 +34,10 @@ internal sealed class SettingsForm : Form
         Minimum = AwayReportSettings.MinKeepDays, Maximum = AwayReportSettings.MaxKeepDays, Width = 60
     };
     private readonly Label _awayStatus = new() { AutoSize = true, ForeColor = SystemColors.GrayText };
+    private readonly CheckBox _helloEnabled = new() { Text = "Unlock with Windows Hello (face, fingerprint or Windows Hello PIN)", AutoSize = true };
+    private readonly CheckBox _helloFirst = new() { Text = "Go straight to Windows Hello when I click Access", AutoSize = true };
+    private readonly Label _helloStatus = new() { AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText };
+    private readonly Func<Task<HelloAvailability>>? _checkHello;
     private Hotkey _hotkey;
     private bool _capturing;
 
@@ -41,9 +46,12 @@ internal sealed class SettingsForm : Form
 
     /// <param name="tryApplyHotkey">Registers a hotkey right away. Returns null on success, otherwise why not.</param>
     /// <param name="suspendHotkey">Called while the capture box has focus, so pressing the current hotkey there doesn't cover the screen.</param>
+    /// <param name="checkHello">Asks whether Windows Hello can be used on this PC, to show it in plain words.</param>
     public SettingsForm(AppSettings settings, Hotkey current, bool currentRegistered, int? windowsLockSeconds, bool remoteSession,
-        Func<Hotkey, string?> tryApplyHotkey, Action suspendHotkey, Action resumeHotkey, Func<bool>? clearAwayHistory = null)
+        Func<Hotkey, string?> tryApplyHotkey, Action suspendHotkey, Action resumeHotkey, Func<bool>? clearAwayHistory = null,
+        Func<Task<HelloAvailability>>? checkHello = null)
     {
+        _checkHello = checkHello;
         _settings = settings;
         _hotkey = current;
         _windowsLockSeconds = windowsLockSeconds;
@@ -127,11 +135,44 @@ internal sealed class SettingsForm : Form
                 AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText
             });
 
+        // ---- Windows Hello ----
+        var hello = settings.WindowsHello!;
+        _helloEnabled.Checked = hello.Enabled;
+        _helloFirst.Checked = hello.TryFirst;
+        _helloEnabled.CheckedChanged += (_, _) => _helloFirst.Enabled = _helloEnabled.Checked;
+        _helloFirst.Enabled = _helloEnabled.Checked;
+        _helloStatus.Text = checkHello is null ? "" : "Checking Windows Hello on this PC…";
+        Shown += async (_, _) => await ShowHelloAvailabilityAsync();
+
+        var helloGroup = Group("Windows Hello",
+            _helloEnabled,
+            _helloFirst,
+            _helloStatus,
+            new Label
+            {
+                Text = "This is a check on this PC only. It doesn't sign in to Windows and doesn't count as your " +
+                       "company's sign-in check (MFA). If your PC uses endpoint MFA, leave it off. Your password or " +
+                       "code always works too, and if Windows Hello fails too many times, Windows locks.",
+                AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText
+            });
+
         var save = NewButton("Save", (_, _) => Save());
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
-        Controls.Add(Column(hotkeyGroup, autoGroup, awayGroup, Row(save, cancel)));
+        Controls.Add(Column(Row(Column(hotkeyGroup, autoGroup), Column(awayGroup, helloGroup)), Row(save, cancel)));
         AcceptButton = save;
         CancelButton = cancel;
+    }
+
+    private async Task ShowHelloAvailabilityAsync()
+    {
+        if (_checkHello is null) return;
+        HelloAvailability a;
+        try { a = await _checkHello(); }
+        catch (Exception) { a = HelloAvailability.Unknown; }
+        if (IsDisposed) return;
+        _helloStatus.Text = a == HelloAvailability.Available
+            ? "Windows Hello on this PC: ready to use."
+            : $"Windows Hello on this PC: {HelloText.Availability(a)}. Until it's ready, the curtain asks for your password or code.";
     }
 
     /// <summary>The hotkey as people read it, with Windows' names for punctuation keys.</summary>
@@ -195,6 +236,9 @@ internal sealed class SettingsForm : Form
         var away = _settings.AwayReport!;
         away.ShowAlways = _awayAlways.Checked;
         away.KeepDays = (int)_awayKeepDays.Value;
+        var hello = _settings.WindowsHello!;
+        hello.Enabled = _helloEnabled.Checked;
+        hello.TryFirst = _helloFirst.Checked;
         DialogResult = DialogResult.OK;
     }
 

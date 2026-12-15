@@ -27,10 +27,17 @@ internal static class AwayKinds
     public const string Crashed = "crashed";
     public const string Hung = "hung";
     public const string Killed = "killed";
+    public const string HelloFailed = "hello-failed";
+    public const string HelloCancelled = "hello-cancelled";
+    public const string HelloTimedOut = "hello-timed-out";
+    public const string HelloUnavailable = "hello-unavailable";
 
-    /// <summary>Detail of wrong-code, close-attempt and focus-lost: did Windows accept the lock?</summary>
+    /// <summary>Detail of wrong-code, close-attempt, focus-lost and the Hello failures: did Windows accept the lock?</summary>
     public const string Locked = "locked";
     public const string LockRefused = "lock refused";
+
+    /// <summary>Detail of unlocked-with-secret when Windows Hello did it.</summary>
+    public const string ByWindowsHello = "windows-hello";
 }
 
 /// <summary>
@@ -247,13 +254,15 @@ internal sealed class AwaySummary
     private static readonly HashSet<string> Quiet = new(StringComparer.Ordinal)
     {
         AwayKinds.Covered, AwayKinds.Slept, AwayKinds.Woke, AwayKinds.UnlockedWithSecret, AwayKinds.AccessOpened,
+        AwayKinds.HelloUnavailable,
     };
 
     /// <summary>Most alarming first; the headline names the first that happened.</summary>
     private static readonly string[] Priority =
     {
-        AwayKinds.WrongCode, AwayKinds.Killed, AwayKinds.Crashed, AwayKinds.Hung, AwayKinds.CloseAttempt,
-        AwayKinds.FocusLost, AwayKinds.AccessCancelled, AwayKinds.WindowsLocked,
+        AwayKinds.WrongCode, AwayKinds.HelloFailed, AwayKinds.Killed, AwayKinds.Crashed, AwayKinds.Hung,
+        AwayKinds.HelloTimedOut, AwayKinds.CloseAttempt, AwayKinds.FocusLost, AwayKinds.AccessCancelled,
+        AwayKinds.HelloCancelled, AwayKinds.WindowsLocked,
     };
 
     private readonly Func<DateTimeOffset, string> _time;
@@ -290,9 +299,10 @@ internal sealed class AwaySummary
         }
     }
 
-    /// <summary>The lock that a wrong code, close attempt or focus loss asked for is already reported by that event.</summary>
+    /// <summary>The lock that a wrong code, close attempt, focus loss or failed Windows Hello asked for is already reported by that event.</summary>
     private static bool CausedByUs(IReadOnlyList<AwayEvent> events, int i) =>
-        events.Take(i).Any(e => (e.Kind is AwayKinds.WrongCode or AwayKinds.CloseAttempt or AwayKinds.FocusLost)
+        events.Take(i).Any(e => (e.Kind is AwayKinds.WrongCode or AwayKinds.CloseAttempt or AwayKinds.FocusLost
+                                 or AwayKinds.HelloFailed or AwayKinds.HelloTimedOut)
                                 && e.Detail == AwayKinds.Locked);
 
     private static bool AfterSleep(IReadOnlyList<AwayEvent> events, int i)
@@ -329,6 +339,9 @@ internal sealed class AwaySummary
             AwayKinds.CloseAttempt => $"someone tried to close the curtain{times}{then}",
             AwayKinds.FocusLost => $"{e.App ?? "another window"} took over the screen{times}{then}",
             AwayKinds.AccessCancelled => $"someone clicked Access and cancelled{times}.",
+            AwayKinds.HelloFailed => $"Windows Hello didn't recognise someone{times}{then}",
+            AwayKinds.HelloTimedOut => $"the Windows Hello prompt was left unanswered{times}{then}",
+            AwayKinds.HelloCancelled => $"someone cancelled Windows Hello{times}.",
             AwayKinds.Killed => $"the curtain was closed from outside{times} (for example from Task Manager), so Windows locked.",
             AwayKinds.Crashed => $"the curtain stopped with an error{times}, so Windows locked.",
             AwayKinds.Hung => $"the curtain stopped responding{times}, so Windows locked.",
@@ -351,7 +364,13 @@ internal sealed class AwaySummary
             AwayKinds.Slept => "PC went to sleep",
             AwayKinds.Woke => "PC woke up",
             AwayKinds.WindowsLocked => "Windows locked, and the curtain closed",
-            AwayKinds.UnlockedWithSecret => "Unlocked with your password or code",
+            AwayKinds.UnlockedWithSecret => e.Detail == AwayKinds.ByWindowsHello
+                ? "Unlocked with Windows Hello"
+                : "Unlocked with your password or code",
+            AwayKinds.HelloFailed => "Windows Hello didn't recognise someone" + Outcome(e.Detail),
+            AwayKinds.HelloTimedOut => "Windows Hello prompt left unanswered" + Outcome(e.Detail),
+            AwayKinds.HelloCancelled => "Windows Hello was cancelled",
+            AwayKinds.HelloUnavailable => "Windows Hello wasn't available" + (e.Detail is { } d ? $" ({HelloText.Availability(d)})" : ""),
             AwayKinds.Killed => "Curtain closed from outside (for example Task Manager), Windows locked",
             AwayKinds.Crashed => "Curtain stopped with an error, Windows locked",
             AwayKinds.Hung => "Curtain stopped responding, Windows locked",
