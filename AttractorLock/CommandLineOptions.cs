@@ -20,9 +20,10 @@ internal sealed record CommandLineOptions(bool Curtain, bool Test, string? LockL
     public const string ReasonTrayDoubleClick = "tray-doubleclick";
     public const string ReasonIdle = "idle";
     public const string ReasonBluetooth = "bluetooth";
+    public const string ReasonBluetoothOff = "bluetooth-off";
 
     public static readonly IReadOnlyList<string> KnownReasons =
-        new[] { ReasonHotkey, ReasonMenu, ReasonTrayDoubleClick, ReasonIdle, ReasonBluetooth };
+        new[] { ReasonHotkey, ReasonMenu, ReasonTrayDoubleClick, ReasonIdle, ReasonBluetooth, ReasonBluetoothOff };
 
     public static CommandLineOptions Parse(IReadOnlyList<string> args)
     {

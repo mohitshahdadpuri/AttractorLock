@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -38,6 +39,15 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _helloFirst = new() { Text = "Go straight to Windows Hello when I click Access", AutoSize = true };
     private readonly Label _helloStatus = new() { AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText };
     private readonly Func<Task<HelloAvailability>>? _checkHello;
+    private readonly CheckBox _btEnabled = new() { Text = "Cover the screen when my phone goes out of range", AutoSize = true };
+    private readonly ComboBox _btDevice = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, AccessibleName = "Phone" };
+    private readonly NumericUpDown _btSeconds = new()
+    {
+        Minimum = BluetoothCoverSettings.MinSeconds, Maximum = BluetoothCoverSettings.MaxSeconds, Width = 60
+    };
+    private readonly Label _btStatus = new() { AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText };
+    private readonly BluetoothSettingsInfo? _bluetooth;
+    private int _btCheck;   // only the newest device check may write the status
     private Hotkey _hotkey;
     private bool _capturing;
 
@@ -49,9 +59,10 @@ internal sealed class SettingsForm : Form
     /// <param name="checkHello">Asks whether Windows Hello can be used on this PC, to show it in plain words.</param>
     public SettingsForm(AppSettings settings, Hotkey current, bool currentRegistered, int? windowsLockSeconds, bool remoteSession,
         Func<Hotkey, string?> tryApplyHotkey, Action suspendHotkey, Action resumeHotkey, Func<bool>? clearAwayHistory = null,
-        Func<Task<HelloAvailability>>? checkHello = null)
+        Func<Task<HelloAvailability>>? checkHello = null, BluetoothSettingsInfo? bluetooth = null)
     {
         _checkHello = checkHello;
+        _bluetooth = bluetooth;
         _settings = settings;
         _hotkey = current;
         _windowsLockSeconds = windowsLockSeconds;
@@ -156,9 +167,39 @@ internal sealed class SettingsForm : Form
                 AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText
             });
 
+        // ---- Bluetooth cover ----
+        var bt = settings.Bluetooth!;
+        _btEnabled.Checked = bt.Enabled;
+        _btSeconds.Value = Math.Clamp(bt.Seconds, BluetoothCoverSettings.MinSeconds, BluetoothCoverSettings.MaxSeconds);
+        if (bt.DeviceId is not null)
+        {
+            _btDevice.Items.Add(new BluetoothDeviceChoice(bt.DeviceId, bt.DeviceName ?? "Your saved device"));
+            _btDevice.SelectedIndex = 0;
+        }
+        _btEnabled.CheckedChanged += (_, _) => UpdateBluetoothEnabled();
+        _btDevice.SelectedIndexChanged += async (_, _) => await ShowDeviceStatusAsync();
+        UpdateBluetoothEnabled();
+        var refresh = NewButton("Refresh", async (_, _) => await LoadDevicesAsync());
+        refresh.Enabled = bluetooth is not null;
+        Shown += async (_, _) => await LoadDevicesAsync();
+
+        var btGroup = Group("Bluetooth",
+            _btEnabled,
+            Row(new Label { Text = "Phone:", AutoSize = true, Anchor = AnchorStyles.Left }, _btDevice, refresh),
+            Row(new Label { Text = "After", AutoSize = true, Anchor = AnchorStyles.Left }, _btSeconds,
+                new Label { Text = "seconds out of range", AutoSize = true, Anchor = AnchorStyles.Left }),
+            _btStatus,
+            new Label
+            {
+                Text = "This only covers the screen. Your phone being near never unlocks it: you still need your " +
+                       "password or code. It covers too if Bluetooth is turned off while your phone was here. It works " +
+                       "best when your phone keeps a live link to this PC, for example with Phone Link.",
+                AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText
+            });
+
         var save = NewButton("Save", (_, _) => Save());
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
-        Controls.Add(Column(Row(Column(hotkeyGroup, autoGroup), Column(awayGroup, helloGroup)), Row(save, cancel)));
+        Controls.Add(Column(Row(Column(hotkeyGroup, autoGroup, btGroup), Column(awayGroup, helloGroup)), Row(save, cancel)));
         AcceptButton = save;
         CancelButton = cancel;
     }
@@ -173,6 +214,63 @@ internal sealed class SettingsForm : Form
         _helloStatus.Text = a == HelloAvailability.Available
             ? "Windows Hello on this PC: ready to use."
             : $"Windows Hello on this PC: {HelloText.Availability(a)}. Until it's ready, the curtain asks for your password or code.";
+    }
+
+    private void UpdateBluetoothEnabled() => _btDevice.Enabled = _btSeconds.Enabled = _btEnabled.Checked;
+
+    private async Task LoadDevicesAsync()
+    {
+        if (_bluetooth is null) { _btStatus.Text = "Bluetooth isn't available here."; return; }
+        _btStatus.Text = "Looking for paired devices…";
+        bool? radio;
+        System.Collections.Generic.IReadOnlyList<BluetoothDeviceChoice> devices;
+        try
+        {
+            radio = await _bluetooth.RadioOn();
+            devices = await _bluetooth.ListPairedDevices();
+        }
+        catch (Exception) { radio = null; devices = Array.Empty<BluetoothDeviceChoice>(); }
+        if (IsDisposed) return;
+
+        string? keep = (_btDevice.SelectedItem as BluetoothDeviceChoice)?.Id;
+        var saved = _btDevice.SelectedItem as BluetoothDeviceChoice;
+        _btDevice.BeginUpdate();
+        _btDevice.Items.Clear();
+        foreach (var d in devices) _btDevice.Items.Add(d);
+        if (saved is not null && !devices.Any(d => d.Id == saved.Id))
+            _btDevice.Items.Add(new BluetoothDeviceChoice(saved.Id, saved.Name + " (not paired now)"));
+        for (int i = 0; i < _btDevice.Items.Count; i++)
+            if (((BluetoothDeviceChoice)_btDevice.Items[i]!).Id == keep) _btDevice.SelectedIndex = i;
+        _btDevice.EndUpdate();
+
+        if (radio == false)
+            _btStatus.Text = "Bluetooth is off on this PC, or it has no Bluetooth. Turn it on to use this.";
+        else if (_btDevice.Items.Count == 0)
+            _btStatus.Text = "No paired devices. Pair your phone in Windows Settings, Bluetooth & devices, then click Refresh.";
+        else
+            await ShowDeviceStatusAsync();
+    }
+
+    private async Task ShowDeviceStatusAsync()
+    {
+        if (_bluetooth is null || _btDevice.SelectedItem is not BluetoothDeviceChoice choice) return;
+        int mine = ++_btCheck;
+        _btStatus.Text = "Checking your phone…";
+        PresenceReading r;
+        try { r = await _bluetooth.CheckDevice(choice.Id); }
+        catch (Exception) { r = PresenceReading.Unknown("check failed"); }
+        if (IsDisposed || mine != _btCheck) return;
+        string text = r.State switch
+        {
+            PresenceState.Near => "Your phone is connected now.",
+            PresenceState.Away => "Your phone isn't connected right now. This only works while it keeps a live link to this PC " +
+                                  "(for example Phone Link). Until it has been connected for 10 seconds, it never covers.",
+            PresenceState.RadioOff => "Bluetooth is off on this PC. Turn it on to use this.",
+            _ => "Couldn't check your phone right now.",
+        };
+        if (_bluetooth.DynamicLockOn)
+            text += " Windows' own Dynamic lock is on too, so Windows also locks itself about a minute after your phone leaves.";
+        _btStatus.Text = text;
     }
 
     /// <summary>The hotkey as people read it, with Windows' names for punctuation keys.</summary>
@@ -239,6 +337,25 @@ internal sealed class SettingsForm : Form
         var hello = _settings.WindowsHello!;
         hello.Enabled = _helloEnabled.Checked;
         hello.TryFirst = _helloFirst.Checked;
+
+        var bt = _settings.Bluetooth!;
+        var device = _btDevice.SelectedItem as BluetoothDeviceChoice;
+        if (_btEnabled.Checked && device is null)
+        {
+            const string pick = "Pick your phone in the Bluetooth section, or turn that option off.";
+            _btStatus.Text = pick;
+            MessageBox.Show(this, pick, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        bt.Enabled = _btEnabled.Checked;
+        bt.Seconds = (int)_btSeconds.Value;
+        if (device is not null)
+        {
+            bt.DeviceId = device.Id;
+            bt.DeviceName = device.Name.EndsWith(" (not paired now)", StringComparison.Ordinal)
+                ? device.Name[..^" (not paired now)".Length]
+                : device.Name;
+        }
         DialogResult = DialogResult.OK;
     }
 
