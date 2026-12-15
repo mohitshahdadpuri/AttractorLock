@@ -1,4 +1,55 @@
-# AttractorLock — real testing of the grid-code version
+# AttractorLock — real testing
+
+Manual rounds with the real exe and real Windows locks, newest first. Keep your Windows password
+or PIN handy. Report only what happened ("ok", "locked", "message said …"), never a password or code.
+
+# v1.2.0 — choosable hotkey and auto-cover (to do)
+
+Install the v1.2.0 build over the current one. **No Test mode**, except where a step says so.
+Claude checks `%LOCALAPPDATA%\AttractorLock\curtain.log` and `%APPDATA%\AttractorLock\settings.json`
+after each round.
+
+## Round A — upgrade and the new Settings window
+
+| # | Do this | Expected | Result |
+|---|---|---|---|
+| A1 | After installing, look at the tray. | One notification about auto-cover being new and off. No password prompt. Tooltip says Ctrl+Break covers the screen. | |
+| A2 | Press **Ctrl+Break**, unlock as usual. | Curtain as before. | |
+| A3 | Right-click the tray icon → **Settings…**. | Window with a Hotkey section and an Auto-cover section (off). | |
+
+## Round B — choose the hotkey
+
+| # | Do this | Expected | Result |
+|---|---|---|---|
+| B1 | In Settings, click the hotkey box, press **Ctrl+Alt+End**, **Save**. Press **Ctrl+Alt+End**. | It covers the screen. | |
+| B2 | Press **Ctrl+Break**. | Nothing happens (only the chosen hotkey covers). | |
+| B3 | In the hotkey box press a combination another app owns (for example one your screenshot or chat app uses), **Save**. | Message that it's used by another app; your hotkey is still Ctrl+Alt+End and still covers. | |
+| B4 | Try **Win+L**, **Shift+A** and **Ctrl+Alt+Q** in the box. | Each is refused with a message; Save keeps the old hotkey. | |
+| B5 | Right-click → **Exit**, start AttractorLock from the Start Menu, press **Ctrl+Alt+End**. | The choice was kept; it covers. | |
+| B6 | On a laptop without a Break key: pick a hotkey it does have. | It covers. | |
+| B7 | **Reset to Ctrl+Break**, Save. | Ctrl+Break covers again. | |
+
+## Round C — auto-cover
+
+| # | Do this | Expected | Result |
+|---|---|---|---|
+| C1 | Settings → tick **Cover the screen after inactivity**, set **2** minutes, Save. Walk away for 3 minutes. | Curtain is up when you return; your password or code opens it. | |
+| C2 | Wait about 1 minute 45 seconds, then move the mouse when the "Covering the screen in 15 seconds" notification shows. | No cover; the count starts again. | |
+| C3 | Play a full-screen video for longer than 2 minutes without touching anything. | No cover. | |
+| C4 | Sit in a Teams or Zoom call (camera or screen share on) for longer than 2 minutes without touching anything. | No cover. This checks the "display kept on" signal, which couldn't be tested automatically. | |
+| C5 | Open **Set password…** and leave it open for 3 minutes. Close it. | No cover while it's open; the 2 minutes start when it closes. | |
+| C6 | Close the laptop lid for a minute, reopen and unlock Windows. | No surprise cover straight after unlocking. | |
+| C7 | Tray menu → **Pause auto-cover for 1 hour**, walk away 3 minutes. Then **Resume auto-cover**. | No cover while paused; the tooltip says paused. Covers again after resuming. | |
+| C8 | If your PC locks itself after some minutes (screen saver or company policy), set auto-cover longer than that. | Settings shows a note that Windows locks first. | |
+| C9 | Turn auto-cover off, Save. | No more covers on idle. | |
+
+## Summary (v1.2.0)
+
+Not run yet.
+
+---
+
+# v1.1.0 — grid code
 
 Real exe, real Windows locks, **no Test mode**. Keep your Windows password or PIN handy.
 

@@ -111,13 +111,15 @@ internal sealed class PasswordStore
         _protector = protector ?? new DpapiProtector();
     }
 
-    public static PasswordStore CreateDefault()
+    public static PasswordStore CreateDefault() => new(DefaultDirectory());
+
+    /// <summary>%APPDATA%\AttractorLock, or ATTRACTORLOCK_DATA_DIR when set. Also holds settings.json.</summary>
+    public static string DefaultDirectory()
     {
         string? overrideDir = Environment.GetEnvironmentVariable(DataDirEnvVar);
-        string dir = !string.IsNullOrWhiteSpace(overrideDir)
+        return !string.IsNullOrWhiteSpace(overrideDir)
             ? overrideDir
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AttractorLock");
-        return new PasswordStore(dir);
     }
 
     public PasswordStatus Status => TryLoad(out _);

@@ -1,7 +1,7 @@
 # AttractorLock
 
-A privacy curtain for an unlocked Windows PC. Press **Ctrl+Break** on your way out
-and the whole screen fills with cycling strange attractors. Anyone who tries to get
+A privacy curtain for an unlocked Windows PC. Press **Ctrl+Break** (or the hotkey you chose)
+on your way out, or let it cover the screen after a few idle minutes, and the whole screen fills with cycling strange attractors. Anyone who tries to get
 in is sent to the real Windows lock screen; only your Windows password gets past that.
 
 ## How it works
@@ -9,8 +9,8 @@ in is sent to the real Windows lock screen; only your Windows password gets past
 Two parts, one `.exe`:
 
 1. **Tray listener** — runs in the system tray, starts with Windows, waits for your
-   hotkey. Near-zero resources.
-2. **Curtain** — launched by the hotkey. Full-screen on every monitor, always on top,
+   hotkey and, if you turned it on, watches for inactivity. Near-zero resources.
+2. **Curtain** — launched by the hotkey, the tray menu or auto-cover. Full-screen on every monitor, always on top,
    taskbar hidden, new attractor every 5 seconds, one **Access** button.
 
 ### The Access button
@@ -38,6 +38,9 @@ with no loop and no dependence on an "unlocked" notification.
 | Curtain killed (Task Manager etc.) | The tray notices the abnormal exit and locks Windows |
 | Password file missing / damaged / from another account | The curtain refuses to start, and the tray asks you to set a new password |
 | Monitor plugged/unplugged | Curtains are rebuilt to cover the new layout |
+| Hotkey taken by another app | The tray says so once, the tooltip shows it, and the menu and double-click still work |
+| Settings file missing / damaged | Defaults are used (Ctrl+Break, auto-cover off); a damaged file is replaced the next time you save |
+| Auto-cover with no valid password saved | It doesn't start a curtain; the tray tells you once |
 
 ### Shortcuts
 - **Blocked:** Windows key (Start, Win+D, Win+Tab…), Alt+Tab, Alt+Esc, Ctrl+Esc,
@@ -46,6 +49,53 @@ with no loop and no dependence on an "unlocked" notification.
 - **Never blocked:** any key that types a character, including AltGr combinations. Your password can always be typed.
 - **Still work (by design):** **Win+L** (Windows enforces it at a secure level) and
   **Ctrl+Alt+Del** (no app can block it; it only reaches the secure screen, and the curtain locks).
+
+### Choosing the hotkey
+Right-click the tray icon → **Settings…**, click the hotkey box and press the combination you want.
+The box shows whether it can be used, and **Save** only keeps it if Windows lets AttractorLock have
+it. If another app already owns it you're told, and your old hotkey stays. **Reset to Ctrl+Break**
+goes back to the default (Ctrl+Pause is kept as a backup only for the default, for keyboards whose
+Break key sends Pause). While the box has focus your hotkeys are switched off, so pressing your
+current one there doesn't cover the screen.
+
+A hotkey needs Ctrl, Alt or Win, except F13–F24, Pause and Scroll Lock, which never type text. Some
+combinations are refused because they would get in the way:
+- ones Windows keeps for itself: Win+L, Ctrl+Alt+Del, Ctrl+Shift+Esc, Alt+Tab, Win+Tab
+- Caps Lock and Num Lock
+- Shift with a key and nothing else, because it would catch capital letters
+- Ctrl+Alt with a key that types a character, because on many keyboards that is AltGr and would
+  stop you typing characters, including in the password box
+
+### Auto-cover (off until you turn it on)
+In **Settings…**, tick **Cover the screen after inactivity** and choose 1–60 minutes (5 by default).
+After that long with no keyboard or mouse input, the tray starts the curtain exactly as the hotkey
+does, so getting back in is the same as always. Auto-cover only ever covers the screen; it never
+unlocks anything.
+
+- **Warning:** 15 seconds before, a tray notification says the screen is about to be covered. Any
+  input cancels it. You can turn the warning off.
+- **Held back** while a full-screen app, game, video, presentation or call keeps the screen busy
+  (you can turn this off), while you're connected by Remote Desktop, while a curtain is already up
+  or Windows is locked, and while one of AttractorLock's own windows is open. When the hold ends,
+  the countdown starts again from zero.
+- **Pause auto-cover for 1 hour** in the tray menu holds it for an hour; **Resume auto-cover** ends
+  the pause early. The tooltip shows whether it's on, and after how many minutes.
+- If Windows itself locks the PC sooner (a screen saver with sign-in, or a company policy), the
+  Settings window says so, because Windows would lock first and you'd never see the curtain.
+
+### Settings file
+Settings live in `%APPDATA%\AttractorLock\settings.json`, next to the password file. It holds the
+hotkey and the auto-cover choices only, never your password. It is written atomically, unknown
+fields are kept, and a missing or damaged file just means the defaults.
+
+```json
+{
+  "Version": 1,
+  "Hotkey": "Ctrl+Break",
+  "AutoCover": { "Enabled": false, "Minutes": 5, "Warn": true, "SkipWhenBusy": true },
+  "Notices": { "AutoCoverIntroShown": true }
+}
+```
 
 ### Password rules
 At least 4 characters. No control characters, and no emoji: the curtain blocks the Windows
@@ -102,11 +152,12 @@ where the installer looks for it.
 2. **Set your password.** On the very first start a **"Set access password"** window opens on
    its own: type the password twice and click **Save**. To change it later, right-click the
    tray icon and choose **Set password…**.
-3. **Try it once in Test mode.** Right-click the tray icon, tick **Test mode**, and press **Ctrl+Break**.
+3. **Try it once in Test mode.** Right-click the tray icon, tick **Test mode**, and press your hotkey (**Ctrl+Break** unless you changed it).
    In test mode nothing is ever locked. When the curtain *would* lock, it shows the reason in an
    orange banner, writes it to `%LOCALAPPDATA%\AttractorLock\test-lock.log`, and closes, just as a
    real lock would. When you're happy, untick Test mode.
-4. **Every day:** press **Ctrl+Break** (or double-click the tray icon) before you leave your desk.
+4. **Every day:** press your hotkey (or double-click the tray icon) before you leave your desk, or
+   turn on auto-cover in **Settings…** so it happens when you forget.
    When you're back, click **Access** (bottom-right of any screen) and type your password.
 
 Your **Windows account must have a password or PIN**: every way around the curtain ends at the
@@ -131,6 +182,15 @@ $env:ATTRACTORLOCK_E2E = "1"; dotnet test AttractorLock.sln --filter Category=E2
 The E2E tests drive the real curtain through UI Automation. They cover your screen for a few
 seconds per test and press real keys, but they always run with `--test`, so Windows is never
 actually locked. Don't touch the mouse or keyboard while they run.
+
+The tray E2E tests start a **test tray**: `AttractorLock.exe --test --lock-log <file>`. A test tray
+runs next to your real one (it has its own single-instance name), marks every curtain it starts
+`--test`, writes `[tray]` lines to `curtain.log` next to the lock log, and when a curtain exits
+abnormally it writes the lock it would have made to the lock log instead of locking Windows. Only a
+test tray reads the `ATTRACTORLOCK_TEST_IDLE`, `ATTRACTORLOCK_TEST_SCREEN_BUSY` and
+`ATTRACTORLOCK_TEST_MINUTE_MS` variables, which fake inactivity, a busy screen and a short minute.
+The tray tests never press Ctrl+Break, because on a PC running the real tray that would start a
+real curtain.
 
 ## Install (starts with Windows)
 After publishing, double-click **`installer\install.cmd`**. No admin rights are needed. It:

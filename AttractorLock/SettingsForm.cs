@@ -1,0 +1,257 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace AttractorLock;
+
+/// <summary>
+/// The tray's Settings window: one section per feature. Nothing secret is shown or edited here;
+/// the password stays in "Set password…". Later features add their own sections.
+/// </summary>
+internal sealed class SettingsForm : Form
+{
+    private readonly Func<Hotkey, string?> _tryApplyHotkey;
+    private readonly Action _suspendHotkey;
+    private readonly Action _resumeHotkey;
+    private readonly int? _windowsLockSeconds;
+    private readonly AppSettings _settings;
+
+    private readonly HotkeyCaptureBox _hotkeyBox = new() { Width = 220 };
+    private readonly Label _hotkeyStatus = new() { AutoSize = true, MaximumSize = new Size(460, 0) };
+    private readonly CheckBox _autoEnabled = new() { Text = "Cover the screen after inactivity", AutoSize = true };
+    private readonly NumericUpDown _autoMinutes = new()
+    {
+        Minimum = AutoCoverSettings.MinMinutes, Maximum = AutoCoverSettings.MaxMinutes, Width = 60
+    };
+    private readonly CheckBox _autoWarn = new() { Text = "Warn 15 seconds before", AutoSize = true };
+    private readonly CheckBox _autoSkipBusy = new() { Text = "Not while a video, call or presentation is on screen", AutoSize = true };
+    private readonly Label _autoNote = new() { AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText };
+    private Hotkey _hotkey;
+    private bool _capturing;
+
+    /// <summary>The settings to save, valid after the window closes with OK.</summary>
+    public AppSettings Result => _settings;
+
+    /// <param name="tryApplyHotkey">Registers a hotkey right away. Returns null on success, otherwise why not.</param>
+    /// <param name="suspendHotkey">Called while the capture box has focus, so pressing the current hotkey there doesn't cover the screen.</param>
+    public SettingsForm(AppSettings settings, Hotkey current, bool currentRegistered, int? windowsLockSeconds, bool remoteSession,
+        Func<Hotkey, string?> tryApplyHotkey, Action suspendHotkey, Action resumeHotkey)
+    {
+        _settings = settings;
+        _hotkey = current;
+        _windowsLockSeconds = windowsLockSeconds;
+        _tryApplyHotkey = tryApplyHotkey;
+        _suspendHotkey = suspendHotkey;
+        _resumeHotkey = resumeHotkey;
+
+        Text = "AttractorLock settings";
+        Icon = AppIcon.Load(SystemInformation.IconSize);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterScreen;
+        MaximizeBox = false; MinimizeBox = false;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(9);
+        TopMost = true;
+
+        // ---- Hotkey ----
+        _hotkeyBox.Text = Display(current);
+        _hotkeyBox.Captured += OnHotkeyCaptured;
+        _hotkeyBox.Partial += (_, text) => _hotkeyBox.Text = text;
+        _hotkeyBox.Enter += (_, _) => UpdateCapture();
+        _hotkeyBox.Leave += (_, _) => { UpdateCapture(); _hotkeyBox.Text = Display(_hotkey); };
+        Activated += (_, _) => UpdateCapture();
+        Deactivate += (_, _) => UpdateCapture();
+        SetHotkeyStatus(currentRegistered
+            ? "Click the box and press the keys you want, for example Ctrl+Alt+End."
+            : $"{Display(current)} is used by another app right now. Pick another one.", !currentRegistered);
+
+        var hotkeyGroup = Group("Hotkey",
+            new Label { Text = "Press this to cover the screen:", AutoSize = true },
+            Row(_hotkeyBox, NewButton($"Reset to {Display(Hotkey.Default)}", (_, _) => SetHotkey(Hotkey.Default))),
+            _hotkeyStatus);
+
+        // ---- Auto-cover ----
+        var auto = settings.AutoCover!;
+        _autoEnabled.Checked = auto.Enabled;
+        _autoMinutes.Value = Math.Clamp(auto.Minutes, AutoCoverSettings.MinMinutes, AutoCoverSettings.MaxMinutes);
+        _autoWarn.Checked = auto.Warn;
+        _autoSkipBusy.Checked = auto.SkipWhenBusy;
+        _autoEnabled.CheckedChanged += (_, _) => UpdateAutoCover();
+        _autoMinutes.ValueChanged += (_, _) => UpdateAutoCover();
+
+        var autoGroup = Group("Auto-cover",
+            _autoEnabled,
+            Row(new Label { Text = "After", AutoSize = true, Anchor = AnchorStyles.Left }, _autoMinutes,
+                new Label { Text = "minutes with no keyboard or mouse input", AutoSize = true, Anchor = AnchorStyles.Left }),
+            _autoWarn,
+            _autoSkipBusy,
+            new Label
+            {
+                Text = "Auto-cover only ever covers the screen. Getting back in still needs your password or code." +
+                       (remoteSession ? "\nIt's paused while you use this PC through Remote Desktop." : ""),
+                AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText
+            },
+            _autoNote);
+        UpdateAutoCover();
+
+        var save = NewButton("Save", (_, _) => Save());
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
+        Controls.Add(Column(hotkeyGroup, autoGroup, Row(save, cancel)));
+        AcceptButton = save;
+        CancelButton = cancel;
+    }
+
+    /// <summary>The hotkey as people read it, with Windows' names for punctuation keys.</summary>
+    public static string Display(Hotkey h) => h.ToDisplayString(Native.KeyName);
+
+    private void UpdateCapture()
+    {
+        bool capture = _hotkeyBox.Focused && ActiveForm == this;
+        if (capture == _capturing) return;
+        _capturing = capture;
+        if (capture) _suspendHotkey(); else _resumeHotkey();
+    }
+
+    private void OnHotkeyCaptured(object? sender, Hotkey h) => SetHotkey(h);
+
+    private void SetHotkey(Hotkey h)
+    {
+        string? error = Hotkey.Validate(h);
+        if (error is not null)
+        {
+            _hotkeyBox.Text = Display(_hotkey);
+            SetHotkeyStatus($"{Display(h)}: {error}", isError: true);
+            return;
+        }
+        _hotkey = h;
+        _hotkeyBox.Text = Display(h);
+        SetHotkeyStatus(h.IsDefault ? "Ctrl+Break is the default." : $"{Display(h)} will cover the screen once you click Save.", isError: false);
+    }
+
+    private void SetHotkeyStatus(string text, bool isError)
+    {
+        _hotkeyStatus.Text = text;
+        _hotkeyStatus.ForeColor = isError ? Color.Firebrick : SystemColors.GrayText;
+    }
+
+    private void UpdateAutoCover()
+    {
+        bool on = _autoEnabled.Checked;
+        _autoMinutes.Enabled = _autoWarn.Enabled = _autoSkipBusy.Enabled = on;
+        string? advice = on ? IdleAdvice.WindowsLocksFirst(_windowsLockSeconds, (int)_autoMinutes.Value) : null;
+        _autoNote.Text = advice ?? "";
+        _autoNote.Visible = advice is not null;
+    }
+
+    private void Save()
+    {
+        string? error = _tryApplyHotkey(_hotkey);
+        if (error is not null)
+        {
+            SetHotkeyStatus(error, isError: true);
+            MessageBox.Show(this, error, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        _settings.HotkeyText = _hotkey.ToString();
+        var auto = _settings.AutoCover!;
+        auto.Enabled = _autoEnabled.Checked;
+        auto.Minutes = (int)_autoMinutes.Value;
+        auto.Warn = _autoWarn.Checked;
+        auto.SkipWhenBusy = _autoSkipBusy.Checked;
+        DialogResult = DialogResult.OK;
+    }
+
+    // ---------- Layout helpers ----------
+
+    private static Button NewButton(string text, EventHandler onClick)
+    {
+        var b = new Button { Text = text, AutoSize = true };
+        b.Click += onClick;
+        return b;
+    }
+
+    private static GroupBox Group(string title, params Control[] children)
+    {
+        var g = new GroupBox
+        {
+            Text = title,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(9, 6, 9, 6),
+            Margin = new Padding(0, 3, 0, 9),
+        };
+        var inner = Column(children);
+        inner.Dock = DockStyle.Fill;
+        g.Controls.Add(inner);
+        return g;
+    }
+
+    private static FlowLayoutPanel Column(params Control[] children) => Panel(FlowDirection.TopDown, children);
+    private static FlowLayoutPanel Row(params Control[] children) => Panel(FlowDirection.LeftToRight, children);
+
+    private static FlowLayoutPanel Panel(FlowDirection direction, Control[] children)
+    {
+        var p = new FlowLayoutPanel
+        {
+            FlowDirection = direction,
+            WrapContents = false,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Margin = new Padding(0, 3, 0, 3)
+        };
+        p.Controls.AddRange(children);
+        return p;
+    }
+}
+
+/// <summary>
+/// A read-only box that records the next key combination pressed in it, including ones the
+/// form would normally act on (Alt+letter, Esc, F10). Plain Tab still moves focus.
+/// </summary>
+internal sealed class HotkeyCaptureBox : TextBox
+{
+    public event EventHandler<Hotkey>? Captured;
+    /// <summary>Raised while only modifiers are held, with text like "Ctrl+Alt+…".</summary>
+    public event EventHandler<string>? Partial;
+
+    public HotkeyCaptureBox()
+    {
+        ReadOnly = true;
+        ShortcutsEnabled = false;
+        BackColor = SystemColors.Window;
+        Cursor = Cursors.Hand;
+        AccessibleName = "Hotkey";
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        const int WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
+        if (msg.Msg is not (WM_KEYDOWN or WM_SYSKEYDOWN)) return base.ProcessCmdKey(ref msg, keyData);
+
+        Keys code = keyData & Keys.KeyCode;
+        var mods = HotkeyModifiers.None;
+        if ((keyData & Keys.Control) != 0) mods |= HotkeyModifiers.Ctrl;
+        if ((keyData & Keys.Alt) != 0) mods |= HotkeyModifiers.Alt;
+        if ((keyData & Keys.Shift) != 0) mods |= HotkeyModifiers.Shift;
+        if (Native.WinKeyDown()) mods |= HotkeyModifiers.Win;
+
+        // Plain Tab and Shift+Tab move between controls as usual.
+        if (code == Keys.Tab && (mods & ~HotkeyModifiers.Shift) == 0) return base.ProcessCmdKey(ref msg, keyData);
+
+        if (code is Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.LWin or Keys.RWin
+            or Keys.LControlKey or Keys.RControlKey or Keys.LShiftKey or Keys.RShiftKey or Keys.LMenu or Keys.RMenu)
+        {
+            if (mods != HotkeyModifiers.None)
+            {
+                string partial = new Hotkey(mods, 0).ToString();   // e.g. "Ctrl+Alt+0x00"
+                Partial?.Invoke(this, partial[..partial.LastIndexOf('+')] + "+…");
+            }
+            return true;
+        }
+
+        Captured?.Invoke(this, new Hotkey(mods, (uint)code));
+        return true;
+    }
+}

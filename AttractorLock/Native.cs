@@ -17,7 +17,10 @@ internal static class Native
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+    public const uint MOD_ALT = 0x0001;
     public const uint MOD_CONTROL = 0x0002;
+    public const uint MOD_SHIFT = 0x0004;
+    public const uint MOD_WIN = 0x0008;
     public const uint MOD_NOREPEAT = 0x4000;
     public const uint VK_CANCEL_U = 0x03;  // what the Pause/Break key reports while Ctrl is held
     public const uint VK_PAUSE = 0x13;     // what it reports on some keyboards / without Ctrl
@@ -173,6 +176,63 @@ internal static class Native
     public const int SC_MINIMIZE = 0xF020;
     public const int SC_MAXIMIZE = 0xF030;
     public const int SC_RESTORE = 0xF120;
+
+    // ---- Idle detection (auto-cover) ----
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LASTINPUTINFO
+    {
+        public uint cbSize;
+        public uint dwTime;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+    /// <summary>Returns S_OK (0) on success. State values are the QUNS_* constants.</summary>
+    [DllImport("shell32.dll")]
+    public static extern int SHQueryUserNotificationState(out int state);
+
+    public const int QUNS_BUSY = 2;
+    public const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;
+    public const int QUNS_PRESENTATION_MODE = 4;
+
+    /// <summary>Returns STATUS_SUCCESS (0) on success.</summary>
+    [DllImport("powrprof.dll")]
+    public static extern uint CallNtPowerInformation(int informationLevel, IntPtr inputBuffer, uint inputBufferLength,
+        out uint outputBuffer, uint outputBufferLength);
+
+    public const int SystemExecutionState = 16;
+    public const uint ES_DISPLAY_REQUIRED = 0x00000002;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, out int pvParam, uint fWinIni);
+
+    public const uint SPI_GETSCREENSAVETIMEOUT = 0x000E;
+    public const uint SPI_GETSCREENSAVEACTIVE = 0x0010;
+    public const uint SPI_GETSCREENSAVESECURE = 0x0076;
+
+    // ---- Key names (hotkey settings) ----
+    [DllImport("user32.dll")]
+    public static extern uint MapVirtualKey(uint uCode, uint uMapType);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetKeyNameText(int lParam, [Out] char[] lpString, int cchSize);
+
+    [DllImport("user32.dll")]
+    public static extern short GetKeyState(int nVirtKey);
+
+    /// <summary>Windows' name for a key on the current keyboard layout, for example ";" or "Ö". Null if unknown.</summary>
+    public static string? KeyName(uint vk)
+    {
+        uint scan = MapVirtualKey(vk, 0 /* MAPVK_VK_TO_VSC */);
+        if (scan == 0) return null;
+        var buffer = new char[64];
+        int n = GetKeyNameText((int)(scan << 16), buffer, buffer.Length);
+        return n > 0 ? new string(buffer, 0, n) : null;
+    }
+
+    /// <summary>True while either Windows key is held down (WinForms key events don't report it).</summary>
+    public static bool WinKeyDown() => (GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0;
 
     // Virtual key codes we care about
     public const int VK_TAB = 0x09;

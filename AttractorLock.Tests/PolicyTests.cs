@@ -115,6 +115,56 @@ public class CommandLineTests
         var o = CommandLineOptions.Parse(new[] { "--curtain", "--lock-log", "x.log" });
         Assert.False(o.Test);
     }
+
+    [Fact]
+    public void TestAlone_IsATestTray()
+    {
+        var o = CommandLineOptions.Parse(new[] { "--test", "--lock-log", "t.log" });
+        Assert.False(o.Curtain);
+        Assert.True(o.Test);
+        Assert.Equal("t.log", o.LockLogPath);
+    }
+
+    [Theory]
+    [InlineData("hotkey")]
+    [InlineData("menu")]
+    [InlineData("tray-doubleclick")]
+    [InlineData("idle")]
+    [InlineData("bluetooth")]
+    [InlineData("IDLE")]
+    public void Reason_KnownValues(string reason)
+    {
+        var o = CommandLineOptions.Parse(new[] { "--curtain", "--reason", reason });
+        Assert.Equal(reason.ToLowerInvariant(), o.Reason);
+        Assert.True(o.Curtain);
+    }
+
+    [Theory]
+    [InlineData("because")]
+    [InlineData("")]
+    public void Reason_UnknownIsIgnored(string reason)
+    {
+        var o = CommandLineOptions.Parse(new[] { "--curtain", "--reason", reason, "--test" });
+        Assert.Null(o.Reason);
+        Assert.True(o.Test);
+    }
+
+    [Fact]
+    public void Session_ParsesAGuid_AndIgnoresGarbage()
+    {
+        var id = Guid.NewGuid();
+        Assert.Equal(id, CommandLineOptions.Parse(new[] { "--curtain", "--session", id.ToString("N") }).Session);
+        Assert.Null(CommandLineOptions.Parse(new[] { "--curtain", "--session", "not-a-guid" }).Session);
+        Assert.Null(CommandLineOptions.Parse(new[] { "--curtain", "--session" }).Session);
+    }
+
+    [Fact]
+    public void ReasonWithoutValue_IsIgnored()
+    {
+        var o = CommandLineOptions.Parse(new[] { "--curtain", "--test", "--reason" });
+        Assert.Null(o.Reason);
+        Assert.True(o.Test && o.Curtain);
+    }
 }
 
 public class SimulatedLockActionTests
