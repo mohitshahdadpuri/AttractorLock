@@ -16,7 +16,16 @@ public sealed class SettingsStoreTests : IDisposable
         try { Directory.Delete(_dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
+    // Encoding.UTF8 writes a byte order mark, as Notepad does: hand-edited files must still load.
     private void WriteRaw(string json) => File.WriteAllText(FilePath, json, Encoding.UTF8);
+
+    [Fact]
+    public void AFileWithoutAByteOrderMark_LoadsToo()
+    {
+        File.WriteAllText(FilePath, """{ "Hotkey": "Ctrl+Alt+End" }""", new UTF8Encoding(false));
+        Assert.Equal(SettingsStatus.Loaded, Store.TryLoad(out var s));
+        Assert.Equal("Ctrl+Alt+End", s.Hotkey.ToString());
+    }
 
     [Fact]
     public void Missing_GivesDefaults()
