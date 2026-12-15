@@ -13,7 +13,8 @@ four PRs are merged.
 | #7 | `claude/project-thread-jwnqun-bluetooth` | #6's branch | (still 1.4.0) | **Draft, unfinished** | See the PR |
 
 Merge #4, then #5, then #6, then #7. After each merge GitHub retargets the next PR to main.
-Nothing has been merged. CI was never started by hand.
+Nothing has been merged. CI was never started by hand. Nobody is watching the PRs overnight:
+the session that picks this up should subscribe to #4 to #7 again before pushing.
 
 ## Known CI failures
 
