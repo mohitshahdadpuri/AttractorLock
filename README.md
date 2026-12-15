@@ -5,8 +5,9 @@
 [![CI](https://github.com/mohitshahdadpuri/AttractorLock/actions/workflows/ci.yml/badge.svg)](https://github.com/mohitshahdadpuri/AttractorLock/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/mohitshahdadpuri/AttractorLock)](https://github.com/mohitshahdadpuri/AttractorLock/releases/latest)
 
-A privacy curtain for a Windows PC you leave unlocked. Press **Ctrl+Break** as you step away
-and every screen fills with slowly changing strange attractors. To get back in, click
+A privacy curtain for a Windows PC you leave unlocked. Press **Ctrl+Break** (or a hotkey you
+choose) as you step away, or let it cover the screen by itself after a few idle minutes, and every
+screen fills with slowly changing strange attractors. To get back in, click
 **Access** and enter your password or grid code. Anything else, including a wrong code,
 Alt+F4, Alt+Tab or killing the process, sends the person to the real Windows lock screen.
 
@@ -34,10 +35,17 @@ screen is what actually keeps people out.
 
 | To | Do |
 |---|---|
-| Cover the screen | **Ctrl+Break**, or double-click the tray icon |
+| Cover the screen | **Ctrl+Break** by default, or double-click the tray icon |
 | Come back | Click **Access** (bottom-right of any screen) and enter your password or code |
+| Choose another hotkey | Right-click the tray icon → **Settings…**, click the hotkey box and press the keys |
+| Cover the screen when you forget | Right-click the tray icon → **Settings…** → tick **Cover the screen after inactivity** and pick the minutes (off until you turn it on) |
+| Hold auto-cover for a while | Right-click the tray icon → **Pause auto-cover for 1 hour** |
 | Try it without real locks | Right-click the tray icon → tick **Test mode** |
 | Change your password, or switch to a grid code | Right-click the tray icon → **Set password…** |
+
+Auto-cover warns you 15 seconds before it covers the screen, and holds back while a full-screen
+app, a presentation or a video call is on screen, while you're in Remote Desktop, and while a
+settings window is open.
 
 ### Grid codes: a different code every time
 
@@ -67,6 +75,7 @@ PIN always gets you back to your desktop.
 | PC goes to sleep | Windows locks; on wake you get the Windows lock screen |
 | Curtain crashes, freezes or is killed | Windows locks; the desktop is never exposed |
 | Password file missing or damaged | The curtain refuses to start, and you're asked to set a new password |
+| Settings file missing or damaged | The defaults are used (Ctrl+Break, auto-cover off), and the tray tells you once |
 
 The curtain blocks the Win key, Alt+Tab, Ctrl+Esc, Ctrl+Shift+Esc, Alt+Space and Esc. Keys that
 type characters are never blocked. Passwords are stored as salted PBKDF2-SHA256 hashes, and grid
@@ -101,7 +110,8 @@ mode, so Windows is never really locked. Don't touch the mouse or keyboard while
 CI runs both suites on Windows for every push to `main` and every pull request. A change that
 touches only Markdown files still reports both checks but skips the build and tests.
 
-[REAL_TESTING.md](REAL_TESTING.md) records the manual tests with real Windows locks done for v1.1.0.
+[REAL_TESTING.md](REAL_TESTING.md) records the manual tests with real Windows locks done for v1.1.0,
+and lists the ones still to do for v1.2.0.
 
 ### Layout
 
