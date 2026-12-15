@@ -308,7 +308,8 @@ internal sealed class AwaySummary
     private string BuildHeadline(List<AwayEvent> notable)
     {
         if (notable.Count == 0) return $"Nothing happened while you were away ({Range}).";
-        var main = Priority.Select(k => notable.FirstOrDefault(e => e.Kind == k)).First(e => e is not null)!;
+        // A kind this version doesn't know (written by a newer one) still counts, after the known ones.
+        var main = Priority.Select(k => notable.FirstOrDefault(e => e.Kind == k)).FirstOrDefault(e => e is not null) ?? notable[0];
         int sameKind = notable.Count(e => e.Kind == main.Kind);
         int others = notable.Select(e => e.Kind).Distinct().Count() - 1;
         string text = $"While you were away ({Range}): {Sentence(main, sameKind)}";

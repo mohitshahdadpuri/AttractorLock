@@ -285,6 +285,8 @@ public sealed class AwaySummaryTests
     {
         var s = Summary(E(0, AwayKinds.Covered), E(1, "hello-failed"));
         Assert.Equal("14:03  hello-failed", s.Timeline[1]);
+        Assert.True(s.SomethingHappened);
+        Assert.EndsWith("hello-failed at 14:03.", s.Headline);
     }
 }
 
