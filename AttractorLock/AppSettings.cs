@@ -180,6 +180,8 @@ internal sealed class SettingsStore
         }
     }
 
+    private static ReadOnlySpan<byte> Utf8Bom => new byte[] { 0xEF, 0xBB, 0xBF };
+
     internal static byte[] Serialize(AppSettings settings) =>
         Encoding.UTF8.GetBytes(JsonSerializer.Serialize(settings, Options));
 
@@ -188,7 +190,10 @@ internal sealed class SettingsStore
     {
         try
         {
-            var s = JsonSerializer.Deserialize<AppSettings>(blob, Options);
+            // A file saved by Notepad and many other editors starts with a UTF-8 byte order mark.
+            ReadOnlySpan<byte> json = blob;
+            if (json.StartsWith(Utf8Bom)) json = json[Utf8Bom.Length..];
+            var s = JsonSerializer.Deserialize<AppSettings>(json, Options);
             return s?.Normalize();
         }
         catch (Exception e) when (e is JsonException or NotSupportedException or InvalidOperationException or ArgumentException)
