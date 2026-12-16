@@ -113,6 +113,99 @@ public sealed class TrayE2ETests
         Assert.Contains("Ctrl+Break", tray.Log);   // registered or reported in use, but the default
     }
 
+    // ---------- Bluetooth cover (the phone is read from a file; a "second" lasts 100 ms) ----------
+
+    private static Dictionary<string, string> BluetoothHooks(TestDataDir data, string phone)
+    {
+        string file = Path.Combine(data.Dir, "phone.txt");
+        File.WriteAllText(file, phone);
+        var hooks = Hooks("active");
+        hooks[TestHooks.BluetoothFileVar] = file;
+        hooks[TestHooks.SecondVar] = "100";
+        return hooks;
+    }
+
+    private static void SetPhone(TestDataDir data, string phone) => File.WriteAllText(Path.Combine(data.Dir, "phone.txt"), phone);
+
+    private static void EnableBluetooth(AppSettings s)
+    {
+        s.Bluetooth!.Enabled = true;
+        s.Bluetooth.DeviceId = FilePresenceSource.TestDevice.Id;
+        s.Bluetooth.DeviceName = FilePresenceSource.TestDevice.Name;
+        s.Bluetooth.Seconds = 10;   // one second here
+    }
+
+    [E2EFact]
+    public void BluetoothCover_PhoneLeaves_LaunchesATestCurtain_WithReasonBluetooth()
+    {
+        using var data = new TestDataDir(Password);
+        SaveSettings(data, EnableBluetooth);
+        using var tray = TrayProcess.Start(data, BluetoothHooks(data, "near"));
+
+        Assert.True(tray.WaitForLog("bluetooth: armed", Short), tray.Log);
+        SetPhone(data, "away");
+        Assert.True(tray.WaitForLog("curtain starting (TEST mode, reason bluetooth,", Short), tray.Log);
+        Assert.Contains("[tray] curtain launched (reason bluetooth,", tray.Log);
+        Assert.Empty(new CurtainLogReader(data).LockReasons());
+    }
+
+    [E2EFact]
+    public void BluetoothCover_AShortBlip_DoesNotCover()
+    {
+        using var data = new TestDataDir(Password);
+        SaveSettings(data, EnableBluetooth);
+        using var tray = TrayProcess.Start(data, BluetoothHooks(data, "near"));
+
+        Assert.True(tray.WaitForLog("bluetooth: armed", Short), tray.Log);
+        for (int i = 0; i < 5; i++)
+        {
+            SetPhone(data, "away");
+            Thread.Sleep(400);   // well under the one "10 seconds" of away
+            SetPhone(data, "near");
+            Thread.Sleep(400);
+        }
+        Thread.Sleep(1000);
+        Assert.DoesNotContain("curtain launched", tray.Log);
+    }
+
+    [E2EFact]
+    public void BluetoothCover_RadioOffWhileArmed_LaunchesWithReasonBluetoothOff()
+    {
+        using var data = new TestDataDir(Password);
+        SaveSettings(data, EnableBluetooth);
+        using var tray = TrayProcess.Start(data, BluetoothHooks(data, "near"));
+
+        Assert.True(tray.WaitForLog("bluetooth: armed", Short), tray.Log);
+        SetPhone(data, "off");
+        Assert.True(tray.WaitForLog("curtain starting (TEST mode, reason bluetooth-off", Short), tray.Log);
+    }
+
+    [E2EFact]
+    public void BluetoothCover_PhoneNeverSeen_NeverCovers()
+    {
+        using var data = new TestDataDir(Password);
+        SaveSettings(data, EnableBluetooth);
+        using var tray = TrayProcess.Start(data, BluetoothHooks(data, "away"));
+
+        Assert.True(tray.WaitForLog("bluetooth: away", Short), tray.Log);
+        Thread.Sleep(3000);   // thirty "seconds"
+        Assert.DoesNotContain("curtain launched", tray.Log);
+        Assert.DoesNotContain("bluetooth: armed", tray.Log);
+    }
+
+    [E2EFact]
+    public void BluetoothCover_IsOffByDefault()
+    {
+        using var data = new TestDataDir(Password);   // no settings file
+        using var tray = TrayProcess.Start(data, BluetoothHooks(data, "near"));
+
+        Assert.True(tray.WaitForLog("settings Missing", Short), tray.Log);
+        SetPhone(data, "away");
+        Thread.Sleep(3000);
+        Assert.DoesNotContain("bluetooth:", tray.Log);
+        Assert.DoesNotContain("curtain launched", tray.Log);
+    }
+
     [E2EFact]
     public void KilledCurtain_TestTrayLogsInsteadOfLocking()
     {

@@ -41,9 +41,13 @@ with no loop and no dependence on an "unlocked" notification.
 | Password file missing / damaged / from another account | The curtain refuses to start, and the tray asks you to set a new password |
 | Monitor plugged/unplugged | Curtains are rebuilt to cover the new layout |
 | Hotkey taken by another app | The tray says so once, the tooltip shows it, and the menu and double-click still work |
-| Settings file missing / damaged | Defaults are used (Ctrl+Break, auto-cover off); a damaged file is replaced the next time you save |
+| Settings file missing / damaged | Defaults are used (Ctrl+Break, auto-cover, Windows Hello and Bluetooth cover off); a damaged file is replaced the next time you save |
 | Auto-cover with no valid password saved | It doesn't start a curtain; the tray tells you once |
 | Away journal can't be written (disk full, file locked) | The event is dropped; the curtain carries on as normal |
+| Bluetooth cover on, your phone leaves for the chosen seconds | A curtain comes up (only if you'd seen it connected for 10 s first) |
+| Bluetooth cover on, Bluetooth turned off on the PC while your phone was here | A curtain comes up after 3 s |
+| Your phone comes back while the curtain is up | Nothing: the curtain stays until your password or code |
+| The paired phone can't be read (unpaired, adapter gone, Windows error) | Nothing happens; the tray log says why |
 | Windows Hello verifies you | App exits, desktop revealed, as with the right password |
 | Windows Hello cancelled, or not available (no sensor, busy, not set up, turned off by policy) | The password box opens; nothing locks |
 | Windows Hello fails too many times | Windows locks, as with a wrong password |
@@ -119,6 +123,36 @@ Windows Hello needs Windows 10 version 2004 or later, which is also what this ve
 AttractorLock needs. The curtain log shows each check (`windows hello: …`), and if another window
 takes the foreground during a check it logs that program's path.
 
+### Bluetooth cover (off until you turn it on)
+In **Settings… → Bluetooth**, tick **Cover the screen when my phone goes out of range**, pick your
+phone from the devices paired with this PC (**Refresh** after pairing a new one) and choose how
+many seconds it must be gone (10 to 300, 30 by default). Settings shows whether your phone is
+connected right now, and warns you if Windows' own Dynamic lock is also on.
+
+How it decides:
+- Every 2 seconds the tray asks Windows whether Bluetooth is on and whether your phone is
+  connected (and its signal strength when Windows has one). It only reads; it never pairs or
+  connects anything.
+- It **arms** only after seeing your phone connected for 10 seconds in a row. A phone that never
+  keeps a link to the PC is never seen, so it never covers by mistake. Phones that only connect
+  now and then work best with a live link such as Phone Link.
+- Armed, your phone not connected for the chosen seconds in a row: the screen is covered
+  (`--reason bluetooth`). Back within that time: nothing happens.
+- Armed, Bluetooth turned off on the PC for 3 seconds: the screen is covered
+  (`--reason bluetooth-off`). Someone turning Bluetooth off doesn't stop it.
+- After covering it disarms, so a phone at the edge of range can't cover again and again. It arms
+  again once your phone has been back for 10 seconds.
+- It waits while a curtain is up, while Windows is locked and in Remote Desktop, and starts the
+  count again after you unlock, after the PC wakes and after you save Settings.
+- **It never removes a curtain.** Getting back in still needs your password or code (or Windows
+  Hello, if you turned that on).
+
+`settings.json` can also hold `"WeakSignalDbm"` (for example `-80`): a connected phone with a
+weaker signal then counts as gone. It's unset by default because Windows reports signal strength
+for an idle phone rarely. `curtain.log` gets a line for every change the tray sees (`[tray] bluetooth: near: connected`,
+`away: not connected`, `radiooff: Bluetooth is off on this PC`), so a real-world test can show
+how your phone behaves.
+
 ### Away report
 The curtain and the tray write what happens while a curtain is up to an **away journal**,
 `%LOCALAPPDATA%\AttractorLock\away.jsonl`, one JSON line per event:
@@ -129,7 +163,7 @@ The curtain and the tray write what happens while a curtain is up to an **away j
 
 | Event | When |
 |---|---|
-| `covered` | a curtain came up (with how: hotkey, menu, tray icon, idle) |
+| `covered` | a curtain came up (with how: hotkey, menu, tray icon, idle, bluetooth, bluetooth-off) |
 | `access-opened`, `access-cancelled` | someone clicked Access, and cancelled |
 | `wrong-code` | a wrong password or grid code, and whether Windows locked |
 | `close-attempt` | Alt+F4 or another close, and whether Windows locked |
@@ -159,7 +193,7 @@ event log, which a normal user can't read), so the report stops at "Windows lock
 
 ### Settings file
 Settings live in `%APPDATA%\AttractorLock\settings.json`, next to the password file. It holds the
-hotkey, auto-cover, away report and Windows Hello choices only, never your password. It is written atomically, unknown
+hotkey, auto-cover, away report, Windows Hello and Bluetooth cover choices only, never your password. It is written atomically, unknown
 fields are kept, and a missing or damaged file just means the defaults.
 
 ```json
@@ -169,6 +203,7 @@ fields are kept, and a missing or damaged file just means the defaults.
   "AutoCover": { "Enabled": false, "Minutes": 5, "Warn": true, "SkipWhenBusy": true },
   "AwayReport": { "ShowAlways": false, "KeepDays": 30 },
   "WindowsHello": { "Enabled": false, "TryFirst": true },
+  "Bluetooth": { "Enabled": false, "DeviceId": null, "DeviceName": null, "Seconds": 30, "WeakSignalDbm": null },
   "Notices": { "AutoCoverIntroShown": true }
 }
 ```
@@ -267,7 +302,9 @@ Test curtains and test trays write their away journal next to the lock log too (
 `test-away.jsonl` when ticking Test mode in the menu), so test events never mix with real ones,
 and a test curtain's report shows straight away, labelled [TEST]. Only a
 test tray reads the `ATTRACTORLOCK_TEST_IDLE`, `ATTRACTORLOCK_TEST_SCREEN_BUSY` and
-`ATTRACTORLOCK_TEST_MINUTE_MS` variables, which fake inactivity, a busy screen and a short minute.
+`ATTRACTORLOCK_TEST_MINUTE_MS` variables, which fake inactivity, a busy screen and a short minute,
+and `ATTRACTORLOCK_TEST_BLUETOOTH_FILE` and `ATTRACTORLOCK_TEST_SECOND_MS`: Bluetooth cover then
+reads your "phone" from that file (`near`, `near -70`, `away` or `off`) and its seconds are shorter.
 Only a test curtain reads `ATTRACTORLOCK_TEST_FAKE_HELLO` (`verified`, `canceled`, `failed`,
 `unavailable` or `hang`), which answers in place of Windows Hello so the tests need no camera, and
 `ATTRACTORLOCK_TEST_HELLO_TIMEOUT_MS`, which shortens the 60-second Hello deadline.

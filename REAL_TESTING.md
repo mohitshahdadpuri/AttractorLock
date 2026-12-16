@@ -3,6 +3,28 @@
 Manual rounds with the real exe and real Windows locks, newest first. Keep your Windows password
 or PIN handy. Report only what happened ("ok", "locked", "message said …"), never a password or code.
 
+# v1.5.0 — Bluetooth cover (to do)
+
+Needs a phone paired with the PC over Bluetooth. A phone that keeps a live link (for example with
+Phone Link) works best. Install the v1.5.0 build. **No Test mode.** Claude checks
+`%LOCALAPPDATA%\AttractorLock\curtain.log` (lines starting `[tray] bluetooth:`) and `away.jsonl` after each step.
+
+| # | Do this | Expected | Result |
+|---|---|---|---|
+| B1 | **Settings… → Bluetooth**: tick the option, pick your phone, Save. | The status line says the phone is connected now. | |
+| B2 | With the phone, walk out of range and stay away longer than the chosen seconds. | The screen is covered after about that long, not before. | |
+| B3 | Leave the phone in a pocket at the desk for an hour while you work. | No cover. If it covers, send Claude the `[tray] bluetooth:` lines from `curtain.log`: they show how often Windows lost the phone. | |
+| B4 | At the desk, turn on airplane mode on the phone. | The screen is covered after the chosen seconds. | |
+| B5 | With the phone here for a while, turn Bluetooth off on the PC. Unlock, then look at the away report. | Covered within a few seconds; the report says "when Bluetooth was turned off". | |
+| B6 | After B2, come back with the phone and wait a minute. | Nothing unlocks. Your password or code is still needed. | |
+| B7 | Turn on Dynamic lock in Windows (Settings > Accounts > Sign-in options), then open **Settings…**. | The Bluetooth section warns that Dynamic lock is also on. | |
+
+## Summary (v1.5.0)
+
+Not run yet.
+
+---
+
 # v1.4.0 — Windows Hello (to do)
 
 Needs a PC with a face camera or fingerprint reader and Windows Hello set up (Settings > Accounts >

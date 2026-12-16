@@ -42,6 +42,7 @@ screen is what actually keeps people out.
 | Hold auto-cover for a while | Right-click the tray icon → **Pause auto-cover for 1 hour** |
 | See what happened while you were away | Right-click the tray icon → **Away report…** |
 | Come back with your face or fingerprint | Right-click the tray icon → **Settings…** → tick **Unlock with Windows Hello** (off until you turn it on; not for PCs with endpoint MFA) |
+| Cover the screen when you walk away with your phone | Right-click the tray icon → **Settings…** → tick **Cover the screen when my phone goes out of range** and pick your paired phone (off until you turn it on) |
 | Try it without real locks | Right-click the tray icon → tick **Test mode** |
 | Change your password, or switch to a grid code | Right-click the tray icon → **Set password…** |
 
@@ -66,6 +67,16 @@ to type your password or code instead. It's off by default and stays off unless 
 because it's a check on this PC only: it doesn't sign in to Windows and doesn't count as your
 company's MFA. **Leave it off on a PC with endpoint MFA.** If Windows Hello fails too many times
 or nobody answers the prompt within a minute, Windows locks, just like a wrong code.
+
+### Bluetooth cover (opt-in)
+
+Pick your paired phone in **Settings…** and AttractorLock covers the screen once the phone has
+been out of range for the seconds you choose (30 by default), or if Bluetooth is turned off on
+this PC while your phone was here. It only ever covers: **your phone coming back never removes
+the curtain**, you still need your password or code. It needs your phone to keep a live Bluetooth
+link to the PC (for example with Phone Link); a phone that never connects is never "seen", so it
+never covers by mistake. If Windows' own Dynamic lock is on, Windows also locks itself about a
+minute after your phone leaves, and Settings tells you so.
 
 ### Grid codes: a different code every time
 
@@ -93,10 +104,11 @@ PIN always gets you back to your desktop.
 | Correct password or code, or Windows Hello (if turned on) | Curtain closes, desktop exactly as you left it |
 | Wrong code, Alt+F4, another app taking focus | Windows locks, and the curtain closes |
 | Windows Hello fails too many times, or its prompt is left for a minute | Windows locks, and the curtain closes |
+| Your phone comes back into range (Bluetooth cover) | Nothing: the curtain stays up until your password or code |
 | PC goes to sleep | Windows locks; on wake you get the Windows lock screen |
 | Curtain crashes, freezes or is killed | Windows locks; the desktop is never exposed |
 | Password file missing or damaged | The curtain refuses to start, and you're asked to set a new password |
-| Settings file missing or damaged | The defaults are used (Ctrl+Break, auto-cover off), and the tray tells you once |
+| Settings file missing or damaged | The defaults are used (Ctrl+Break, auto-cover, Windows Hello and Bluetooth cover off), and the tray tells you once |
 
 The curtain blocks the Win key, Alt+Tab, Ctrl+Esc, Ctrl+Shift+Esc, Alt+Space and Esc. Keys that
 type characters are never blocked. Passwords are stored as salted PBKDF2-SHA256 hashes, and grid
