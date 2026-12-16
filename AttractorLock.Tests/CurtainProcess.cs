@@ -51,6 +51,20 @@ internal sealed class CurtainProcess : IDisposable
 
     public bool WaitForExit(TimeSpan timeout) => Process.WaitForExit((int)timeout.TotalMilliseconds);
 
+    /// <summary>For a failed wait: is the curtain still running, and what did it write to curtain.log?</summary>
+    public string Diagnostics()
+    {
+        string state;
+        try { state = Process.HasExited ? $"curtain exited with code {Process.ExitCode}" : "curtain still running"; }
+        catch (Exception ex) { state = "curtain state unknown: " + ex.Message; }
+        string log = Path.Combine(Path.GetDirectoryName(LockLog)!, "curtain.log");
+        string text;
+        try { text = File.Exists(log) ? File.ReadAllText(log) : "(no curtain.log)"; }
+        catch (Exception ex) { text = "(curtain.log not readable: " + ex.Message + ")"; }
+        if (text.Length > 4000) text = "..." + text[^4000..];
+        return state + "\ncurtain.log:\n" + text;
+    }
+
     public string[] LockLogReasons() =>
         File.Exists(LockLog)
             ? File.ReadAllLines(LockLog).Where(l => l.Length > 0).Select(l => l.Split('\t', 2)[1]).ToArray()
