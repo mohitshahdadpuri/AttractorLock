@@ -35,7 +35,7 @@ public sealed class E2ETests : IDisposable
 
     // ---------- helpers ----------
 
-    private static T WaitFor<T>(Func<T?> probe, TimeSpan timeout, string what) where T : class
+    private static T WaitFor<T>(Func<T?> probe, TimeSpan timeout, string what, Func<string>? details = null) where T : class
     {
         var sw = Stopwatch.StartNew();
         while (sw.Elapsed < timeout)
@@ -43,14 +43,14 @@ public sealed class E2ETests : IDisposable
             try { if (probe() is { } r) return r; } catch (Exception) { /* element not ready yet */ }
             Thread.Sleep(100);
         }
-        throw new TimeoutException("Timed out waiting for " + what);
+        throw new TimeoutException("Timed out waiting for " + what + (details is null ? "" : "\n" + details()));
     }
 
     private Window[] TopWindows(CurtainProcess p) =>
         FlaApp.Attach(p.Process.Id).GetAllTopLevelWindows(_automation);
 
     private Window Curtain(CurtainProcess p, int index = 0) =>
-        WaitFor(() => TopWindows(p).FirstOrDefault(w => w.AutomationId == $"Curtain{index}"), Short, "curtain window");
+        WaitFor(() => TopWindows(p).FirstOrDefault(w => w.AutomationId == $"Curtain{index}"), Short, "curtain window", p.Diagnostics);
 
     // UIA lists an owned window (our dialog) as a child of its owner, not as a top-level window.
     private Window Dialog(CurtainProcess p) =>

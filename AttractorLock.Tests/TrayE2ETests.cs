@@ -120,6 +120,9 @@ public sealed class TrayE2ETests
         SaveSettings(data, EnableAutoCover);
         using var tray = TrayProcess.Start(data, Hooks("idle"));
         Assert.True(tray.WaitForLog("curtain starting (TEST mode, reason idle", Short), tray.Log);
+        // Wait until the curtain is really up (it has written its "covered" event) before killing
+        // it: killed any earlier, the journal only has the tray's "killed" line.
+        Assert.True(SpinWait.SpinUntil(() => data.JournalKinds().Contains(AwayKinds.Covered), Short), tray.Log + "\n" + data.CurtainLogText);
 
         // Kill the curtain the way Task Manager would. A real tray would lock Windows here.
         int pid = new CurtainLogReader(data).CurtainPid();
@@ -155,7 +158,7 @@ public sealed class TrayE2ETests
 
         string launched = tray.Log.Split('\n').Last(l => l.Contains("[tray] curtain launched"));
         string session = launched[(launched.IndexOf("session ") + 8)..].Split(',', ')')[0];
-        Assert.True(SpinWait.SpinUntil(() => data.JournalKinds().Contains(AwayKinds.Covered), Short));
+        Assert.True(SpinWait.SpinUntil(() => data.JournalKinds().Contains(AwayKinds.Covered), Short), tray.Log + "\n" + data.CurtainLogText);
         Assert.Equal(session, data.JournalEvents()[0].Session);
     }
 }
