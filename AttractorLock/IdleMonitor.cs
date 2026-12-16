@@ -92,13 +92,19 @@ internal sealed class FixedScreenBusySource : IScreenBusySource
 ///   ATTRACTORLOCK_TEST_SCREEN_BUSY = 1               (pretend a full-screen app is open)
 ///   ATTRACTORLOCK_TEST_MINUTE_MS   = 50..60000       (how long an auto-cover "minute" is)
 /// </summary>
-internal sealed record TestHooks(IIdleSource? Idle, IScreenBusySource? Busy, TimeSpan Minute)
+/// <param name="BluetoothFile">Test mode only: Bluetooth cover reads your "phone" from this file (see <see cref="FilePresenceSource"/>).</param>
+/// <param name="Second">How long a Bluetooth cover "second" lasts; shorter in tests.</param>
+internal sealed record TestHooks(IIdleSource? Idle, IScreenBusySource? Busy, TimeSpan Minute, string? BluetoothFile = null, TimeSpan? Second = null)
 {
     public const string IdleVar = "ATTRACTORLOCK_TEST_IDLE";
     public const string BusyVar = "ATTRACTORLOCK_TEST_SCREEN_BUSY";
     public const string MinuteVar = "ATTRACTORLOCK_TEST_MINUTE_MS";
+    public const string BluetoothFileVar = "ATTRACTORLOCK_TEST_BLUETOOTH_FILE";
+    public const string SecondVar = "ATTRACTORLOCK_TEST_SECOND_MS";
 
     public static TestHooks None { get; } = new(null, null, TimeSpan.FromMinutes(1));
+
+    public TimeSpan BluetoothSecond => Second ?? TimeSpan.FromSeconds(1);
 
     public static TestHooks FromEnvironment(bool testMode, Func<string, string?>? getEnv = null)
     {
@@ -115,7 +121,11 @@ internal sealed record TestHooks(IIdleSource? Idle, IScreenBusySource? Busy, Tim
         TimeSpan minute = int.TryParse(getEnv(MinuteVar), out int ms) && ms is >= 50 and <= 60_000
             ? TimeSpan.FromMilliseconds(ms)
             : TimeSpan.FromMinutes(1);
-        return new TestHooks(idle, busy, minute);
+        string? btFile = getEnv(BluetoothFileVar) is { Length: > 0 } f ? f : null;
+        TimeSpan? second = int.TryParse(getEnv(SecondVar), out int sms) && sms is >= 20 and <= 1000
+            ? TimeSpan.FromMilliseconds(sms)
+            : null;
+        return new TestHooks(idle, busy, minute, btFile, second);
     }
 }
 

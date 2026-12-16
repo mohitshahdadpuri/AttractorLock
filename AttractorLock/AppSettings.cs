@@ -29,6 +29,8 @@ internal sealed class AppSettings
 
     public WindowsHelloSettings? WindowsHello { get; set; } = new();
 
+    public BluetoothCoverSettings? Bluetooth { get; set; } = new();
+
     public NoticeSettings? Notices { get; set; } = new();
 
     [JsonExtensionData]
@@ -52,6 +54,8 @@ internal sealed class AppSettings
         AwayReport.KeepDays = Math.Clamp(AwayReport.KeepDays, AwayReportSettings.MinKeepDays, AwayReportSettings.MaxKeepDays);
         Notices ??= new NoticeSettings();
         WindowsHello ??= new WindowsHelloSettings();
+        Bluetooth ??= new BluetoothCoverSettings();
+        Bluetooth.Normalize();
         return this;
     }
 
@@ -101,6 +105,38 @@ internal sealed class WindowsHelloSettings
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }
+}
+
+internal sealed class BluetoothCoverSettings
+{
+    public const int MinSeconds = 10;
+    public const int MaxSeconds = 300;
+    public const int MinWeakSignalDbm = -100;
+    public const int MaxWeakSignalDbm = -30;
+
+    /// <summary>
+    /// Off by default. When on, the screen is covered once your phone has been away for
+    /// <see cref="Seconds"/>, or Bluetooth is turned off while armed (decision 8). It only ever
+    /// covers: having your phone near never removes the curtain (decision 9).
+    /// </summary>
+    public bool Enabled { get; set; }
+    /// <summary>The paired device's Windows id. Not a secret: it names the device, nothing more.</summary>
+    public string? DeviceId { get; set; }
+    /// <summary>The name shown in Settings and the log.</summary>
+    public string? DeviceName { get; set; }
+    public int Seconds { get; set; } = 30;
+    /// <summary>Optional: a signal weaker than this counts as away. Unset by default, because idle phones report it rarely.</summary>
+    public int? WeakSignalDbm { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
+
+    public void Normalize()
+    {
+        Seconds = Math.Clamp(Seconds, MinSeconds, MaxSeconds);
+        if (WeakSignalDbm is { } w) WeakSignalDbm = Math.Clamp(w, MinWeakSignalDbm, MaxWeakSignalDbm);
+        if (string.IsNullOrWhiteSpace(DeviceId)) { DeviceId = null; DeviceName = null; }
+    }
 }
 
 internal sealed class NoticeSettings

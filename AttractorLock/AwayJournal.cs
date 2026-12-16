@@ -386,6 +386,7 @@ internal sealed class AwaySummary
         CommandLineOptions.ReasonTrayDoubleClick => " from the tray icon",
         CommandLineOptions.ReasonIdle => " after inactivity",
         CommandLineOptions.ReasonBluetooth => " when your phone went out of range",
+        CommandLineOptions.ReasonBluetoothOff => " when Bluetooth was turned off",
         _ => "",
     };
 

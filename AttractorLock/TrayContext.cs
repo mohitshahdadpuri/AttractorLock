@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -35,6 +36,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly HotkeyWindow _msgWindow;
     private readonly HotkeyBinding _hotkey;
     private readonly IdleMonitor _idle;
+    private readonly BluetoothMonitor _bluetooth;
     private readonly IClock _clock = new SystemClock();
     private readonly SynchronizationContext _ui;
     private readonly ToolStripMenuItem _launchItem;
@@ -111,6 +113,13 @@ internal sealed class TrayContext : ApplicationContext
             CurrentIdleConditions,
             lead => Notify($"Covering the screen in {Math.Max(1, (int)Math.Round(lead.TotalSeconds))} seconds. Move the mouse to cancel.", ToolTipIcon.Info),
             () => TryAutoLaunch(CommandLineOptions.ReasonIdle),
+            Log,
+            startTimer: true);
+        _bluetooth = new BluetoothMonitor(_clock, hooks.BluetoothSecond,
+            () => _settings.Bluetooth!,
+            () => new PresenceConditions(CurtainUp, _sessionLocked, SystemInformation.TerminalServerSession),
+            CreatePresenceSource,
+            TryAutoLaunch,
             Log,
             startTimer: true);
 
@@ -224,6 +233,7 @@ internal sealed class TrayContext : ApplicationContext
             p.Dispose();
             if (_disposed) return;
             _idle.Restart();   // a full idle period before auto-cover may cover again
+            _bluetooth.Restart();
             switch (action)
             {
                 case TrayAction.NotifyConfigInvalid:
@@ -332,6 +342,24 @@ internal sealed class TrayContext : ApplicationContext
             UserPaused: _pausedUntil is not null);
     }
 
+    // ---------- Bluetooth cover ----------
+
+    /// <summary>A test tray reads its "phone" from the test file; a real tray watches the paired device.</summary>
+    private IPresenceSource CreatePresenceSource(string deviceId) =>
+        _options.ForcedTest && _options.Hooks.BluetoothFile is { } file
+            ? new FilePresenceSource(file)
+            : new BluetoothPresenceSource(deviceId, Log);
+
+    private BluetoothSettingsInfo BluetoothInfo() =>
+        _options.ForcedTest && _options.Hooks.BluetoothFile is not null
+            ? new BluetoothSettingsInfo(
+                () => System.Threading.Tasks.Task.FromResult<IReadOnlyList<BluetoothDeviceChoice>>(new[] { FilePresenceSource.TestDevice }),
+                () => System.Threading.Tasks.Task.FromResult<bool?>(true),
+                _ => System.Threading.Tasks.Task.FromResult(new FilePresenceSource(_options.Hooks.BluetoothFile!).Read()),
+                DynamicLockOn: false)
+            : new BluetoothSettingsInfo(BluetoothPresenceSource.ListPairedAsync, BluetoothPresenceSource.RadioOnAsync,
+                BluetoothPresenceSource.CheckOnceAsync, DynamicLock.IsOn());
+
     private void TogglePause()
     {
         _pausedUntil = _pausedUntil is null ? _clock.Now + PauseLength : null;
@@ -364,6 +392,7 @@ internal sealed class TrayContext : ApplicationContext
                 case SessionSwitchReason.SessionLogon:
                     _sessionLocked = false;
                     _idle.Restart();
+                    _bluetooth.Restart();
                     if (_pendingReport is { } pending) ShowAwayReport(pending);
                     break;
             }
@@ -372,7 +401,7 @@ internal sealed class TrayContext : ApplicationContext
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode != PowerModes.Resume) return;
-        _ui.Post(_ => { if (!_disposed) _idle.Restart(); }, null);   // on wake the timer starts fresh
+        _ui.Post(_ => { if (!_disposed) { _idle.Restart(); _bluetooth.Restart(); } }, null);   // on wake the timers start fresh
     }
 
     // ---------- Settings ----------
@@ -386,7 +415,8 @@ internal sealed class TrayContext : ApplicationContext
             using (Modal())
             using (var f = new SettingsForm(_settings.Clone(), _hotkey.Current, _hotkey.Registered, WindowsLockTimer.Read(),
                        SystemInformation.TerminalServerSession, TryApplyHotkey, _hotkey.Suspend, _hotkey.Resume, ClearHistory,
-                       HelloVerifiers.Create(_options.ForcedTest, Environment.GetEnvironmentVariable, () => new WindowsHelloVerifier()).CheckAvailabilityAsync))
+                       HelloVerifiers.Create(_options.ForcedTest, Environment.GetEnvironmentVariable, () => new WindowsHelloVerifier()).CheckAvailabilityAsync,
+                       BluetoothInfo()))
             {
                 if (f.ShowDialog() != DialogResult.OK) return;
                 var next = f.Result;
@@ -395,6 +425,7 @@ internal sealed class TrayContext : ApplicationContext
                     Log($"settings saved (hotkey {_hotkey.Current}, auto-cover {(next.AutoCover!.Enabled ? next.AutoCover.Minutes + " min" : "off")})");
                 _settings = next;
                 _idle.Restart();
+                _bluetooth.Restart();
                 UpdateMenu();
             }
         }
@@ -452,6 +483,8 @@ internal sealed class TrayContext : ApplicationContext
             : $"AttractorLock: {hk} IS IN USE, use the menu";
         if (auto.Enabled)
             text += _pausedUntil is null ? $"\nCovers after {auto.Minutes} min idle" : "\nAuto-cover paused";
+        if (_settings.Bluetooth is { Enabled: true, DeviceId: not null })
+            text += "\nCovers when your phone leaves";
         if (_testMode) text += "\nTest mode";
         _tray.Text = text.Length <= 127 ? text : text[..127];
     }
@@ -534,6 +567,7 @@ internal sealed class TrayContext : ApplicationContext
             SystemEvents.SessionSwitch -= OnSessionSwitch;
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             _idle.Dispose();
+            _bluetooth.Dispose();
             _hotkey.UnregisterAll();
             _tray.Visible = false;
             _tray.Dispose();
