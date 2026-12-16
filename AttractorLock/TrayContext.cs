@@ -385,7 +385,8 @@ internal sealed class TrayContext : ApplicationContext
         {
             using (Modal())
             using (var f = new SettingsForm(_settings.Clone(), _hotkey.Current, _hotkey.Registered, WindowsLockTimer.Read(),
-                       SystemInformation.TerminalServerSession, TryApplyHotkey, _hotkey.Suspend, _hotkey.Resume, ClearHistory))
+                       SystemInformation.TerminalServerSession, TryApplyHotkey, _hotkey.Suspend, _hotkey.Resume, ClearHistory,
+                       HelloVerifiers.Create(_options.ForcedTest, Environment.GetEnvironmentVariable, () => new WindowsHelloVerifier()).CheckAvailabilityAsync))
             {
                 if (f.ShowDialog() != DialogResult.OK) return;
                 var next = f.Result;

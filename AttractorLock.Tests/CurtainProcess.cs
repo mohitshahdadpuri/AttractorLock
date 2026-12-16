@@ -29,9 +29,17 @@ internal sealed class CurtainProcess : IDisposable
         }
     }
 
-    public static CurtainProcess Start(TestDataDir data, params string[] extraArgs)
+    public static CurtainProcess Start(TestDataDir data, params string[] extraArgs) => Start(data, null, extraArgs);
+
+    /// <param name="env">Only ATTRACTORLOCK_TEST_* hooks; the curtain honours them in test mode only.</param>
+    public static CurtainProcess Start(TestDataDir data, IReadOnlyDictionary<string, string>? env, params string[] extraArgs)
     {
         var psi = new ProcessStartInfo(ExePath) { UseShellExecute = false };
+        foreach (var (key, value) in env ?? new Dictionary<string, string>())
+        {
+            Assert.StartsWith("ATTRACTORLOCK_TEST_", key);
+            psi.Environment[key] = value;
+        }
         psi.ArgumentList.Add("--curtain");
         psi.ArgumentList.Add("--test");
         psi.ArgumentList.Add("--lock-log");
@@ -98,6 +106,15 @@ internal sealed class TestDataDir : IDisposable
     public string JournalPath => Path.Combine(Dir, AwayJournal.FileName);
     public List<AwayEvent> JournalEvents() => AwayJournal.ReadAll(JournalPath);
     public string[] JournalKinds() => JournalEvents().Select(e => e.Kind).ToArray();
+
+    /// <summary>Turns Windows Hello on in this folder's settings.json, as the Settings window would.</summary>
+    public void EnableHello(bool tryFirst = true)
+    {
+        var settings = new AppSettings().Normalize();
+        settings.WindowsHello!.Enabled = true;
+        settings.WindowsHello.TryFirst = tryFirst;
+        new SettingsStore(Dir).Save(settings);
+    }
 
     public TestDataDir(string? password = null)
     {

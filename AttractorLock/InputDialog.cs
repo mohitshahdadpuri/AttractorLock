@@ -11,7 +11,8 @@ namespace AttractorLock;
 /// A minimal always-on-top password box. Its owner is the curtain window for one monitor,
 /// so CenterOwner always lands on a real screen. Returns the typed text, or null if cancelled.
 /// (Esc is swallowed by the keyboard hook, so Cancel is the button.)
-/// In grid mode it also shows the grid the code has to be read from.
+/// In grid mode it also shows the grid the code has to be read from. When Windows Hello is turned
+/// on and ready, a "Use Windows Hello" button closes the box and asks for Hello instead.
 /// </summary>
 internal sealed class InputDialog : Window
 {
@@ -25,8 +26,10 @@ internal sealed class InputDialog : Window
         Visibility = Visibility.Collapsed
     };
     public string? Result { get; private set; }
+    /// <summary>The "Use Windows Hello" button closed the box.</summary>
+    public bool HelloRequested { get; private set; }
 
-    public InputDialog(string prompt, Window owner, GridChallenge? grid = null)
+    public InputDialog(string prompt, Window owner, GridChallenge? grid = null, bool offerHello = false)
     {
         Owner = owner;
         Title = "Access";
@@ -58,6 +61,13 @@ internal sealed class InputDialog : Window
         cancel.Click += (_, _) => { DialogResult = false; };
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+        if (offerHello)
+        {
+            var hello = new Button { Content = "Use Windows Hello", Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 16, 0) };
+            AutomationProperties.SetAutomationId(hello, "HelloButton");
+            hello.Click += (_, _) => { HelloRequested = true; DialogResult = false; };
+            buttons.Children.Add(hello);
+        }
         buttons.Children.Add(ok);
         buttons.Children.Add(cancel);
 

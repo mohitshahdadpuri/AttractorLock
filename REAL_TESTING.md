@@ -3,6 +3,35 @@
 Manual rounds with the real exe and real Windows locks, newest first. Keep your Windows password
 or PIN handy. Report only what happened ("ok", "locked", "message said …"), never a password or code.
 
+# v1.4.0 — Windows Hello (to do)
+
+Needs a PC with a face camera or fingerprint reader and Windows Hello set up (Settings > Accounts >
+Sign-in options), and **without endpoint MFA**. Install the v1.4.0 build. **No Test mode.**
+Claude checks `%LOCALAPPDATA%\AttractorLock\curtain.log` (lines starting `windows hello:`) and
+`away.jsonl` after each step.
+
+| # | Do this | Expected | Result |
+|---|---|---|---|
+| H0 | Before turning anything on: cover the screen, click **Access**. | Password box as before, with no Windows Hello button. Settings shows Windows Hello off. | |
+| H1 | **Settings… → Windows Hello**: read the status line, tick **Unlock with Windows Hello**, Save. | Status says "ready to use" (or why not). | |
+| H2 | Cover the screen, click **Access**, look at the camera. | The Windows Hello prompt opens in front of the curtain and the curtain closes. Windows doesn't lock. | |
+| H3 | Same with a fingerprint, if you have a reader. | Curtain closes. | |
+| H4 | Cover, click **Access**, choose your Windows Hello **PIN** in the prompt and type it. | Keys reach the prompt; curtain closes. | |
+| H5 | Cover, click **Access**, **Cancel** the prompt, then type your password or code. | Password box opens after Cancel; the code works. The away report (if shown) says Windows Hello was cancelled. | |
+| H6 | Cover, click **Access**, then let someone else (or a wrong finger) fail until Windows gives up. | Windows locks. After you sign in, the report says Windows Hello didn't recognise someone. | |
+| H7 | Cover, click **Access**, and leave the prompt for over a minute. | Windows locks after about 60 seconds. | |
+| H8 | Cover, click **Access**, press **Win+L** while the prompt is up. Unlock Windows. | Windows locks and the curtain is gone when you sign in. | |
+| H9 | With two monitors: click **Access** on the second monitor. | The prompt opens on that monitor, in front of its curtain. | |
+| H10 | Turn Windows Hello off in Windows (remove face and fingerprint), cover, click **Access**. | Password box straight away, no Windows Hello button. | |
+| H11 | **Settings…**: untick **Go straight to Windows Hello when I click Access**, Save. Cover, click **Access**. | Password box with a **Use Windows Hello** button, which opens the prompt. | |
+| H12 | Look at `curtain.log` after H2. | If it shows a line "foreground is … (not the Hello prompt)", send Claude that path: the prompt runs in a program the curtain doesn't recognise yet. | |
+
+## Summary (v1.4.0)
+
+Not run yet.
+
+---
+
 # v1.3.0 — away report (to do)
 
 Install the v1.3.0 build. **No Test mode.** Claude checks `%LOCALAPPDATA%\AttractorLock\away.jsonl`

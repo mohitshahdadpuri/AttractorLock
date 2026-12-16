@@ -32,9 +32,9 @@ internal sealed class ControllerHarness
     public DateTime Now { get; private set; } = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
     public CurtainController C { get; }
 
-    public ControllerHarness()
+    public ControllerHarness(TimeSpan? helloTimeout = null)
     {
-        C = new CurtainController(Lock, Exits.Add, Now, Journal);
+        C = new CurtainController(Lock, Exits.Add, Now, Journal, helloTimeout);
     }
 
     public DateTime Advance(TimeSpan by) => Now += by;

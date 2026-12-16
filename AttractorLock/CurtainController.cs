@@ -26,6 +26,12 @@ internal enum CurtainState
 ///   - SessionUnlock / logoff           -> exit (clean), as a backup.
 ///   - Lock refused (policy)            -> stay up; the password still works.
 ///   - Fatal error / hang               -> lock, then exit with an error code.
+///   - Windows Hello (opt-in)           -> verified exits like the right password; too many
+///                                         failed tries or no answer in time lock like a wrong
+///                                         code; cancelled or unavailable changes nothing.
+///                                         While a check is under way (and only then, for at
+///                                         most <see cref="HelloTimeout"/>), the Windows Hello
+///                                         prompt counts as ours for the focus guard.
 /// Every decision is also written to the away journal (what happened, never what was typed),
 /// so the tray can tell you about it when you're back.
 /// Thread-safe: SystemEvents and the watchdog call in from other threads.
@@ -40,26 +46,38 @@ internal sealed class CurtainController
     public static readonly TimeSpan SuspendGrace = TimeSpan.FromSeconds(10);
     /// <summary>Grace after waking up (monitors reconnect, focus settles).</summary>
     public static readonly TimeSpan ResumeGrace = TimeSpan.FromSeconds(3);
+    /// <summary>How long the Windows Hello prompt may stay up before Windows locks.</summary>
+    public static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(60);
 
     private readonly object _gate = new();
     private readonly ILockAction _lock;
     private readonly Action<int> _onExit;
     private readonly IAwayJournal _journal;
+    private readonly TimeSpan _helloTimeout;
 
     private DateTime _graceUntil;
     private DateTime? _firstForeignSample;
     private DateTime? _lastLockAttempt;
+    private DateTime? _helloUntil;
 
     public CurtainState State { get; private set; } = CurtainState.Active;
     public int? ExitCode { get; private set; }
     public string? LastLockReason { get; private set; }
 
-    public CurtainController(ILockAction lockAction, Action<int> onExit, DateTime now, IAwayJournal? journal = null)
+    public CurtainController(ILockAction lockAction, Action<int> onExit, DateTime now, IAwayJournal? journal = null,
+        TimeSpan? helloTimeout = null)
     {
         _lock = lockAction;
         _onExit = onExit;
         _journal = journal ?? NullAwayJournal.Instance;
+        _helloTimeout = helloTimeout ?? HelloTimeout;
         _graceUntil = now + StartupGrace;
+    }
+
+    /// <summary>True while a Windows Hello check is under way.</summary>
+    public bool HelloPending
+    {
+        get { lock (_gate) return _helloUntil is not null && State != CurtainState.Exited; }
     }
 
     public bool InGrace(DateTime now)
@@ -106,6 +124,66 @@ internal sealed class CurtainController
         lock (_gate) { if (State != CurtainState.Exited) _journal.Write(AwayKinds.AccessCancelled); }
     }
 
+    /// <summary>
+    /// The Windows Hello prompt is about to open. Returns false, and nothing changes, when the
+    /// curtain is exiting or a lock is under way: then no prompt may be shown.
+    /// </summary>
+    public bool HelloStarted(DateTime now)
+    {
+        lock (_gate)
+        {
+            if (State != CurtainState.Active) return false;
+            _helloUntil = now + _helloTimeout;
+            _firstForeignSample = null;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Windows Hello answered. An answer after the check was given up (deadline, sleep, exit) is
+    /// ignored: by then the curtain has already locked or moved on.
+    /// </summary>
+    public void HelloFinished(HelloOutcome outcome, DateTime now)
+    {
+        lock (_gate)
+        {
+            if (State == CurtainState.Exited || _helloUntil is null) return;
+            _helloUntil = null;
+            _firstForeignSample = null;
+            switch (outcome)
+            {
+                case HelloOutcome.Verified:
+                    _journal.Write(AwayKinds.UnlockedWithSecret, AwayKinds.ByWindowsHello);
+                    break;
+                case HelloOutcome.Failed:
+                    _journal.Write(AwayKinds.HelloFailed, Outcome(RequestLockLocked("windows hello failed", now, force: true)));
+                    return;
+                case HelloOutcome.Canceled:
+                    _journal.Write(AwayKinds.HelloCancelled);
+                    return;
+                default:
+                    return;   // unavailable: the password box opens; the session records why
+            }
+        }
+        Exit(ExitCodes.Clean);
+    }
+
+    /// <summary>The check was given up without an answer (the PC went to sleep). Nothing is recorded.</summary>
+    public void HelloAbandoned()
+    {
+        lock (_gate)
+        {
+            _helloUntil = null;
+            _firstForeignSample = null;
+        }
+    }
+
+    /// <summary>Windows Hello couldn't be offered. Only recorded.</summary>
+    public void HelloUnavailable(HelloAvailability why)
+    {
+        lock (_gate) { if (State != CurtainState.Exited) _journal.Write(AwayKinds.HelloUnavailable, why.ToString()); }
+    }
+
     /// <summary>Returns true if the close must be cancelled.</summary>
     public bool CloseRequested(DateTime now)
     {
@@ -119,12 +197,23 @@ internal sealed class CurtainController
     }
 
     /// <param name="foregroundApp">Asked only when focus loss locks: the foreground process name, for the away report.</param>
-    public void ForegroundSample(bool foregroundIsOurs, DateTime now, Func<string?>? foregroundApp = null)
+    /// <param name="foregroundIsHelloPrompt">The foreground is the Windows Hello prompt. Counts as ours only during a Hello check.</param>
+    public void ForegroundSample(bool foregroundIsOurs, DateTime now, Func<string?>? foregroundApp = null,
+        bool foregroundIsHelloPrompt = false)
     {
         lock (_gate)
         {
             if (State == CurtainState.Exited) return;
             ExpirePendingLocked(now);
+
+            if (_helloUntil is { } until && now >= until)
+            {
+                // Nobody answered the Hello prompt in time: the same as a hang.
+                _helloUntil = null;
+                _journal.Write(AwayKinds.HelloTimedOut, Outcome(RequestLockLocked("windows hello timed out", now, force: true)));
+                return;
+            }
+            foregroundIsOurs = KeyFilter.ForegroundAllowed(foregroundIsOurs, _helloUntil is not null, foregroundIsHelloPrompt);
 
             if (foregroundIsOurs) { _firstForeignSample = null; return; }
 

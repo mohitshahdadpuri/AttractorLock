@@ -283,10 +283,10 @@ public sealed class AwaySummaryTests
     [Fact]
     public void Timeline_ShowsUnknownKindsAsThemselves()
     {
-        var s = Summary(E(0, AwayKinds.Covered), E(1, "hello-failed"));
-        Assert.Equal("14:03  hello-failed", s.Timeline[1]);
+        var s = Summary(E(0, AwayKinds.Covered), E(1, "phone-left"));
+        Assert.Equal("14:03  phone-left", s.Timeline[1]);
         Assert.True(s.SomethingHappened);
-        Assert.EndsWith("hello-failed at 14:03.", s.Headline);
+        Assert.EndsWith("phone-left at 14:03.", s.Headline);
     }
 }
 

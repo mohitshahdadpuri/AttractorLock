@@ -23,6 +23,7 @@ namespace AttractorLock;
 internal sealed class KeyboardBlocker : IDisposable
 {
     private readonly KeyFilter _filter = new();
+    private readonly Func<bool> _foregroundAllowed;
     private readonly LowLevelKeyboardProc _proc;   // kept alive so the GC can't collect it
     private readonly Thread _thread;
     private readonly ManualResetEventSlim _ready = new();
@@ -32,8 +33,10 @@ internal sealed class KeyboardBlocker : IDisposable
     /// <summary>False if Windows refused the hook. The curtain still works; the focus guard still locks.</summary>
     public bool Installed { get; private set; }
 
-    public KeyboardBlocker()
+    /// <param name="foregroundAllowed">Whether the foreground counts as ours. Default: it belongs to this process.</param>
+    public KeyboardBlocker(Func<bool>? foregroundAllowed = null)
     {
+        _foregroundAllowed = foregroundAllowed ?? ForegroundIsCurrentProcess;
         _proc = HookProc;
         _thread = new Thread(Run) { IsBackground = true, Name = "AttractorLock keyboard hook" };
         _thread.Start();
@@ -73,7 +76,7 @@ internal sealed class KeyboardBlocker : IDisposable
                 int msg = (int)wParam;
                 bool isDown = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                 bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-                if (_filter.ShouldSwallow((int)data.vkCode, data.flags, isDown, ForegroundIsCurrentProcess(), ctrlDown))
+                if (_filter.ShouldSwallow((int)data.vkCode, data.flags, isDown, _foregroundAllowed(), ctrlDown))
                     return (IntPtr)1;
             }
         }

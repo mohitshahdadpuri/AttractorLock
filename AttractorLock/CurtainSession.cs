@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -35,18 +36,27 @@ internal sealed class CurtainSession
     private Task<CoreWebView2Environment>? _webEnv;
     private KeyboardBlocker? _blocker;
     private HangWatchdog? _watchdog;
+    private readonly IHelloVerifier? _hello;
+    private readonly WindowsHelloSettings _helloSettings;
+    private CancellationTokenSource? _helloCancel;
+    private bool _helloUnavailableRecorded;
+    private string? _lastForeignDuringHello;
     private bool _dialogOpen;
     private bool _shutDown;
 
+    /// <param name="hello">Windows Hello, used only when <paramref name="helloSettings"/> turns it on.</param>
     public CurtainSession(Application app, StoredSecret secret, ILockAction lockAction, bool testMode,
-        IAwayJournal? journal = null, string? reason = null)
+        IAwayJournal? journal = null, string? reason = null,
+        IHelloVerifier? hello = null, WindowsHelloSettings? helloSettings = null, TimeSpan? helloTimeout = null)
     {
         _app = app;
         _secret = secret;
         _testMode = testMode;
         _journal = journal ?? NullAwayJournal.Instance;
         _reason = reason;
-        _controller = new CurtainController(lockAction, OnControllerExit, DateTime.UtcNow, _journal);
+        _hello = hello;
+        _helloSettings = helloSettings ?? new WindowsHelloSettings();
+        _controller = new CurtainController(lockAction, OnControllerExit, DateTime.UtcNow, _journal, helloTimeout);
         _sampler = new DispatcherTimer(DispatcherPriority.Normal, app.Dispatcher) { Interval = SampleInterval };
         _sampler.Tick += OnSample;
 
@@ -64,7 +74,9 @@ internal sealed class CurtainSession
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         _app.SessionEnding += OnSessionEnding;
 
-        _blocker = new KeyboardBlocker();
+        // Keys reach the Windows Hello prompt only while a Hello check is under way (for its PIN).
+        _blocker = new KeyboardBlocker(() => KeyFilter.ForegroundAllowed(
+            Native.ForegroundIsCurrentProcess(), _controller.HelloPending, _controller.HelloPending && Native.ForegroundIsHelloPrompt()));
         if (!_blocker.Installed) CurtainLog.Write("keyboard hook could NOT be installed");
 
         BuildWindows();
@@ -143,8 +155,25 @@ internal sealed class CurtainSession
         _watchdog?.Beat();
         var now = DateTime.UtcNow;
         bool ours = Native.ForegroundIsCurrentProcess();
-        if (!ours && _controller.InGrace(now)) ActivatePrimary();   // still coming up: keep trying
-        _controller.ForegroundSample(ours, now, Native.ForegroundProcessName);
+        bool helloPending = _controller.HelloPending;
+        bool helloPrompt = !ours && helloPending && Native.ForegroundIsHelloPrompt();
+        if (!ours && helloPending && !helloPrompt) LogForeignDuringHello();
+        if (!ours && !helloPending && _controller.InGrace(now)) ActivatePrimary();   // still coming up: keep trying
+        _controller.ForegroundSample(ours, now, Native.ForegroundProcessName, helloPrompt);
+        // The check ended without an answer (deadline): close the prompt if it's still up.
+        if (_helloCancel is not null && !_controller.HelloPending) _helloCancel.Cancel();
+    }
+
+    /// <summary>
+    /// What took the foreground during a Hello check, if it wasn't the Hello prompt. Logged once per
+    /// app, so a real-testing round shows which process the prompt really runs in.
+    /// </summary>
+    private void LogForeignDuringHello()
+    {
+        string path = Native.ForegroundProcessPath() ?? "(unknown)";
+        if (path == _lastForeignDuringHello) return;
+        _lastForeignDuringHello = path;
+        CurtainLog.Write("windows hello: foreground is " + path + " (not the Hello prompt)");
     }
 
     private async void OnAccessRequested(CurtainWindow owner)
@@ -154,28 +183,115 @@ internal sealed class CurtainSession
         _controller.AccessOpened();
         try
         {
-            // Grid mode: a new grid for every attempt, so an answer seen once is useless later.
-            var grid = _secret is GridSecret g ? GridChallenge.Create(g.Anchor) : null;
-            var dlg = grid is null
-                ? new InputDialog("Enter password to unlock:", owner)
-                : new InputDialog("Enter the code for this grid:", owner, grid);
-            bool? ok = dlg.ShowDialog();
-            if (ok != true) { _controller.Cancelled(); return; }
-
-            string typed = dlg.Result ?? "";
-            // PBKDF2 off the UI thread so the curtain stays responsive.
-            bool correct = await Task.Run(() => _secret switch
+            bool helloReady = await HelloReadyAsync();
+            if (helloReady && _helloSettings.TryFirst)
             {
-                StoredPassword p => p.Verify(typed),
-                GridSecret gs => gs.Verify(grid!, typed),
-                _ => false,
-            });
-            _controller.PasswordSubmitted(correct, DateTime.UtcNow);
+                // Decision 6: straight to Hello; Cancel falls back to the password box.
+                if (!await RunHelloAsync(owner)) return;
+            }
+
+            while (_controller.State != CurtainState.Exited)
+            {
+                // Grid mode: a new grid for every attempt, so an answer seen once is useless later.
+                var grid = _secret is GridSecret g ? GridChallenge.Create(g.Anchor) : null;
+                var dlg = grid is null
+                    ? new InputDialog("Enter password to unlock:", owner, offerHello: helloReady)
+                    : new InputDialog("Enter the code for this grid:", owner, grid, offerHello: helloReady);
+                bool? ok = dlg.ShowDialog();
+                if (dlg.HelloRequested)
+                {
+                    if (!await RunHelloAsync(owner)) return;
+                    continue;
+                }
+                if (ok != true) { _controller.Cancelled(); return; }
+
+                string typed = dlg.Result ?? "";
+                // PBKDF2 off the UI thread so the curtain stays responsive.
+                bool correct = await Task.Run(() => _secret switch
+                {
+                    StoredPassword p => p.Verify(typed),
+                    GridSecret gs => gs.Verify(grid!, typed),
+                    _ => false,
+                });
+                _controller.PasswordSubmitted(correct, DateTime.UtcNow);
+                return;
+            }
         }
         finally
         {
             _dialogOpen = false;
         }
+    }
+
+    // ---------- Windows Hello ----------
+
+    /// <summary>True when Windows Hello is turned on in Settings and Windows says it can be used now.</summary>
+    private async Task<bool> HelloReadyAsync()
+    {
+        if (!_helloSettings.Enabled || _hello is null) return false;
+        HelloAvailability availability;
+        try
+        {
+            var check = _hello.CheckAvailabilityAsync();
+            availability = await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(3))) == check
+                ? await check
+                : HelloAvailability.Unknown;
+        }
+        catch (Exception) { availability = HelloAvailability.Unknown; }
+        if (availability == HelloAvailability.Available) return true;
+
+        CurtainLog.Write($"windows hello: not available ({availability}); using the password box");
+        if (!_helloUnavailableRecorded)
+        {
+            _helloUnavailableRecorded = true;
+            _controller.HelloUnavailable(availability);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Shows the Windows Hello prompt over <paramref name="owner"/>. Returns true when the password
+    /// box should open next (cancelled or unavailable), false when nothing more should happen
+    /// (unlocked, locked, or the check was given up).
+    /// </summary>
+    private async Task<bool> RunHelloAsync(CurtainWindow owner)
+    {
+        if (_hello is null || !_controller.HelloStarted(DateTime.UtcNow)) return false;
+        using var cancel = new CancellationTokenSource();
+        _helloCancel = cancel;
+        _lastForeignDuringHello = null;
+        CurtainLog.Write("windows hello: prompt opened");
+        HelloOutcome outcome;
+        try
+        {
+            IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
+            outcome = await _hello.VerifyAsync(hwnd, "Unlock the AttractorLock curtain", cancel.Token);
+        }
+        catch (OperationCanceledException) { outcome = HelloOutcome.Canceled; }
+        catch (Exception ex)
+        {
+            CurtainLog.Write($"windows hello: {ex.GetType().Name}: {ex.Message}");
+            outcome = HelloOutcome.Unavailable;
+        }
+        finally
+        {
+            _helloCancel = null;
+        }
+
+        // Timed out, given up for sleep, or the curtain is closing: that already decided everything.
+        if (!_controller.HelloPending)
+        {
+            CurtainLog.Write("windows hello: answer ignored, the check had already ended");
+            return false;
+        }
+        CurtainLog.Write("windows hello: " + outcome);
+        _controller.HelloFinished(outcome, DateTime.UtcNow);
+        if ((outcome is HelloOutcome.Canceled or HelloOutcome.Unavailable) && _controller.State == CurtainState.Active)
+        {
+            ActivatePrimary();
+            return true;
+        }
+        return false;
     }
 
     private void OnCloseAttempted(object? sender, CancelEventArgs e)
@@ -228,6 +344,12 @@ internal sealed class CurtainSession
         {
             case PowerModes.Suspend:
                 _journal.Write(AwayKinds.Slept);
+                // A Hello prompt left open would otherwise time out (and lock) while asleep.
+                if (_controller.HelloPending)
+                {
+                    _controller.HelloAbandoned();
+                    _app.Dispatcher.BeginInvoke(() => _helloCancel?.Cancel());
+                }
                 // Nothing is decided while the machine goes to sleep. If Windows asks for a
                 // password on wake it locks now, and SessionLock closes the curtain.
                 _controller.ExtendGrace(DateTime.UtcNow, CurtainController.SuspendGrace);
@@ -285,6 +407,7 @@ internal sealed class CurtainSession
         if (_shutDown) return;
         _shutDown = true;
         _sampler.Stop();
+        _helloCancel?.Cancel();
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;

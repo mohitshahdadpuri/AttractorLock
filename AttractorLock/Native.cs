@@ -164,6 +164,39 @@ internal static class Native
         catch (Exception) { return null; }
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inheritHandle, uint processId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, [Out] char[] exeName, ref uint size);
+
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    /// <summary>The full image path of the foreground window's process, or null if unknown.</summary>
+    public static string? ForegroundProcessPath()
+    {
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return null;
+        GetWindowThreadProcessId(fg, out uint pid);
+        if (pid == 0) return null;
+        IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            var buffer = new char[1024];
+            uint size = (uint)buffer.Length;
+            return QueryFullProcessImageName(h, 0, buffer, ref size) ? new string(buffer, 0, (int)size) : null;
+        }
+        finally { CloseHandle(h); }
+    }
+
+    /// <summary>True when the foreground window is the Windows Hello prompt (see <see cref="HelloPrompt"/>).</summary>
+    public static bool ForegroundIsHelloPrompt() =>
+        HelloPrompt.IsPromptImage(ForegroundProcessPath(), Environment.SystemDirectory);
+
     // ---- Window placement ----
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);

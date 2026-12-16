@@ -16,6 +16,14 @@ internal sealed class KeyFilter
     // otherwise Windows would think the key is still held (a stuck Win key turns "L" into Win+L).
     private readonly HashSet<int> _swallowedDown = new();
 
+    /// <summary>
+    /// Whether the foreground counts as ours, for the keyboard hook and the focus guard alike.
+    /// The Windows Hello prompt counts only while a Hello check is under way, so you can type your
+    /// Windows Hello PIN in it. The blocked shortcuts stay blocked even then.
+    /// </summary>
+    public static bool ForegroundAllowed(bool foregroundIsOurs, bool helloPending, bool foregroundIsHelloPrompt) =>
+        foregroundIsOurs || (helloPending && foregroundIsHelloPrompt);
+
     public bool ShouldSwallow(int vk, uint flags, bool isKeyDown, bool foregroundIsOurs, bool ctrlDown)
     {
         if (!isKeyDown)

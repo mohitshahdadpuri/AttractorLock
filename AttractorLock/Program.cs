@@ -67,8 +67,18 @@ internal static class Program
             return ExitCodes.ConfigInvalid;
         }
 
+        // Windows Hello is off unless Settings turns it on; a missing or damaged settings file means off.
+        SettingsStore.CreateDefault().TryLoad(out var appSettings);
+        var helloSettings = appSettings.WindowsHello ?? new WindowsHelloSettings();
+        IHelloVerifier? hello = helloSettings.Enabled
+            ? HelloVerifiers.Create(options.Test, Environment.GetEnvironmentVariable, () => new WindowsHelloVerifier())
+            : null;
+        if (hello is FakeHelloVerifier fake) CurtainLog.Write($"windows hello: TEST fake verifier ({fake.Mode})");
+        CurtainLog.Write("windows hello: " + (helloSettings.Enabled ? (helloSettings.TryFirst ? "on, tried first" : "on") : "off"));
+
         var app = new WpfApp { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
-        session = new CurtainSession(app, stored, lockAction, options.Test, journal, options.Reason);
+        session = new CurtainSession(app, stored, lockAction, options.Test, journal, options.Reason,
+            hello, helloSettings, HelloVerifiers.Timeout(options.Test, Environment.GetEnvironmentVariable));
         app.DispatcherUnhandledException += (_, e) =>
         {
             e.Handled = true;
