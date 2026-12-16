@@ -51,6 +51,20 @@ internal sealed class CurtainProcess : IDisposable
 
     public bool WaitForExit(TimeSpan timeout) => Process.WaitForExit((int)timeout.TotalMilliseconds);
 
+    /// <summary>For a failed wait: is the curtain still running, and what did it write to curtain.log?</summary>
+    public string Diagnostics()
+    {
+        string state;
+        try { state = Process.HasExited ? $"curtain exited with code {Process.ExitCode}" : "curtain still running"; }
+        catch (Exception ex) { state = "curtain state unknown: " + ex.Message; }
+        string log = Path.Combine(Path.GetDirectoryName(LockLog)!, "curtain.log");
+        string text;
+        try { text = File.Exists(log) ? File.ReadAllText(log) : "(no curtain.log)"; }
+        catch (Exception ex) { text = "(curtain.log not readable: " + ex.Message + ")"; }
+        if (text.Length > 4000) text = "..." + text[^4000..];
+        return state + "\ncurtain.log:\n" + text;
+    }
+
     public string[] LockLogReasons() =>
         File.Exists(LockLog)
             ? File.ReadAllLines(LockLog).Where(l => l.Length > 0).Select(l => l.Split('\t', 2)[1]).ToArray()
@@ -80,6 +94,10 @@ internal sealed class TestDataDir : IDisposable
     public string CurtainLog => Path.Combine(Dir, "curtain.log");
     public string CurtainLogText => File.Exists(CurtainLog) ? File.ReadAllText(CurtainLog) : "(no curtain.log)";
     public PasswordStore Store => new(Dir, 1_000);
+    /// <summary>The away journal a test curtain or test tray writes (next to the lock log).</summary>
+    public string JournalPath => Path.Combine(Dir, AwayJournal.FileName);
+    public List<AwayEvent> JournalEvents() => AwayJournal.ReadAll(JournalPath);
+    public string[] JournalKinds() => JournalEvents().Select(e => e.Kind).ToArray();
 
     public TestDataDir(string? password = null)
     {

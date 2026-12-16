@@ -41,6 +41,7 @@ with no loop and no dependence on an "unlocked" notification.
 | Hotkey taken by another app | The tray says so once, the tooltip shows it, and the menu and double-click still work |
 | Settings file missing / damaged | Defaults are used (Ctrl+Break, auto-cover off); a damaged file is replaced the next time you save |
 | Auto-cover with no valid password saved | It doesn't start a curtain; the tray tells you once |
+| Away journal can't be written (disk full, file locked) | The event is dropped; the curtain carries on as normal |
 
 ### Shortcuts
 - **Blocked:** Windows key (Start, Win+D, Win+Tab…), Alt+Tab, Alt+Esc, Ctrl+Esc,
@@ -83,9 +84,44 @@ unlocks anything.
 - If Windows itself locks the PC sooner (a screen saver with sign-in, or a company policy), the
   Settings window says so, because Windows would lock first and you'd never see the curtain.
 
+### Away report
+The curtain and the tray write what happens while a curtain is up to an **away journal**,
+`%LOCALAPPDATA%\AttractorLock\away.jsonl`, one JSON line per event:
+
+```json
+{"t":"2026-12-15T14:14:30+05:30","session":"9f…","kind":"wrong-code","detail":"locked"}
+```
+
+| Event | When |
+|---|---|
+| `covered` | a curtain came up (with how: hotkey, menu, tray icon, idle) |
+| `access-opened`, `access-cancelled` | someone clicked Access, and cancelled |
+| `wrong-code` | a wrong password or grid code, and whether Windows locked |
+| `close-attempt` | Alt+F4 or another close, and whether Windows locked |
+| `focus-lost` | another app took the foreground (only its process name, for example `Teams.exe`) |
+| `slept`, `woke` | the PC went to sleep and woke |
+| `windows-locked` | Windows locked and the curtain closed |
+| `unlocked-with-secret` | your password or code |
+| `crashed`, `hung` | written by the curtain as it locks and quits |
+| `killed` | written by the tray when the curtain was ended from outside |
+
+Nothing typed is ever recorded: not the password, not part of it, not its length. The file keeps
+the last 30 days (you can change this in Settings) and at most 256 KB.
+
+The tray tells each curtain its session id, so it knows which events belong to the curtain that
+just ended. If you got back in with your password, the report shows straight away. If Windows
+locked, it waits until you sign back in to Windows. It only appears when something happened
+(anything other than covering, sleep, wake and your own unlock, and a lock that came with sleep);
+**Settings… → Away report → Every time** shows one after every curtain. Click the notification
+or open **Away report…** from the tray menu for the timeline, with **Older** and **Newer** to see
+earlier curtains, and **Clear history**.
+
+Failed Windows sign-ins at the lock screen aren't visible to the app (they're in the Security
+event log, which a normal user can't read), so the report stops at "Windows locked".
+
 ### Settings file
 Settings live in `%APPDATA%\AttractorLock\settings.json`, next to the password file. It holds the
-hotkey and the auto-cover choices only, never your password. It is written atomically, unknown
+hotkey, auto-cover and away report choices only, never your password. It is written atomically, unknown
 fields are kept, and a missing or damaged file just means the defaults.
 
 ```json
@@ -93,6 +129,7 @@ fields are kept, and a missing or damaged file just means the defaults.
   "Version": 1,
   "Hotkey": "Ctrl+Break",
   "AutoCover": { "Enabled": false, "Minutes": 5, "Warn": true, "SkipWhenBusy": true },
+  "AwayReport": { "ShowAlways": false, "KeepDays": 30 },
   "Notices": { "AutoCoverIntroShown": true }
 }
 ```
@@ -186,7 +223,10 @@ actually locked. Don't touch the mouse or keyboard while they run.
 The tray E2E tests start a **test tray**: `AttractorLock.exe --test --lock-log <file>`. A test tray
 runs next to your real one (it has its own single-instance name), marks every curtain it starts
 `--test`, writes `[tray]` lines to `curtain.log` next to the lock log, and when a curtain exits
-abnormally it writes the lock it would have made to the lock log instead of locking Windows. Only a
+abnormally it writes the lock it would have made to the lock log instead of locking Windows.
+Test curtains and test trays write their away journal next to the lock log too (or to
+`test-away.jsonl` when ticking Test mode in the menu), so test events never mix with real ones,
+and a test curtain's report shows straight away, labelled [TEST]. Only a
 test tray reads the `ATTRACTORLOCK_TEST_IDLE`, `ATTRACTORLOCK_TEST_SCREEN_BUSY` and
 `ATTRACTORLOCK_TEST_MINUTE_MS` variables, which fake inactivity, a busy screen and a short minute.
 The tray tests never press Ctrl+Break, because on a PC running the real tray that would start a

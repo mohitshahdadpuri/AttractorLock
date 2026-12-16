@@ -146,6 +146,24 @@ internal static class Native
         return pid == (uint)Environment.ProcessId;
     }
 
+    /// <summary>
+    /// The foreground window's process name, such as "Teams.exe", for the away report. Only the
+    /// name: never the window title, which could hold a message or document name. Null if unknown.
+    /// </summary>
+    public static string? ForegroundProcessName()
+    {
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return null;
+        GetWindowThreadProcessId(fg, out uint pid);
+        if (pid == 0) return null;
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById((int)pid);
+            return p.ProcessName + ".exe";
+        }
+        catch (Exception) { return null; }
+    }
+
     // ---- Window placement ----
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);

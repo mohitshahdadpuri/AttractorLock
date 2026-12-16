@@ -15,17 +15,26 @@ internal sealed class FakeLock : ILockAction
     }
 }
 
+/// <summary>Records away-journal events in memory.</summary>
+internal sealed class FakeJournal : IAwayJournal
+{
+    public List<(string Kind, string? Detail, string? App)> Events { get; } = new();
+    public string[] Kinds => Events.Select(e => e.Kind).ToArray();
+    public void Write(string kind, string? detail = null, string? app = null) => Events.Add((kind, detail, app));
+}
+
 /// <summary>A controller plus its fakes and a controllable clock.</summary>
 internal sealed class ControllerHarness
 {
     public FakeLock Lock { get; } = new();
+    public FakeJournal Journal { get; } = new();
     public List<int> Exits { get; } = new();
     public DateTime Now { get; private set; } = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
     public CurtainController C { get; }
 
     public ControllerHarness()
     {
-        C = new CurtainController(Lock, Exits.Add, Now);
+        C = new CurtainController(Lock, Exits.Add, Now, Journal);
     }
 
     public DateTime Advance(TimeSpan by) => Now += by;
